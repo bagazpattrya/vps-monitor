@@ -8,6 +8,7 @@
 <script src="/js/theme.js"></script>
 <script src="/js/loading.js"></script>
 <meta name="theme-color" content="#090b0e"/>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css"/>
 <link rel="stylesheet" href="/css/style.css"/>
 </head>
 <body>
@@ -138,7 +139,6 @@
       <p id="woNewIntro" style="margin-top:0;color:var(--mut);font-size:12px">Dikerjakan oleh worker di laptop pada branch git baru. Satu WO = satu tujuan sempit.</p>
       <div id="woProjBox">
       <label class="wo-lbl">Project <span class="wo-hint">(daftar dari worker laptop)</span></label>
-      <input id="woProjectSearch" class="input" type="search" style="width:100%;margin-bottom:6px" placeholder="Ketik untuk cari project…" autocomplete="off" />
       <select id="woProject" class="input" style="width:100%"></select>
       <div class="wo-hint" id="woProjectNote" style="margin-top:4px"></div>
       <label class="wo-lbl">Mode</label>
@@ -204,6 +204,8 @@
   <img id="woImgBig" alt="lampiran" style="max-width:94vw;max-height:92vh;border-radius:8px">
 </div>
 
+<script defer src="https://cdn.jsdelivr.net/npm/jquery@3.7.1/dist/jquery.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
 <script defer src="/js/orders.js"></script>
 <script defer src="/js/sidebar-nav.js"></script>
 <script defer src="/js/nav-search.js"></script>

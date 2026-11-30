@@ -1389,3 +1389,14 @@ body:has(.modal-backdrop.open) .wo-fab { display: none; } /* sembunyi saat drawe
 .wo-acts { white-space: nowrap; }
 .wo-acts .btn-sm { margin-right: 4px; }
 .send-btn.stop { background: var(--bad); font-size: 13px; }
+
+/* Select2 (form WO) mengikuti tema */
+.select2-container--default .select2-selection--single { background: var(--bg-elev); border: 1px solid var(--border); border-radius: 8px; height: 34px; }
+.select2-container--default .select2-selection--single .select2-selection__rendered { color: var(--tx); line-height: 32px; }
+.select2-container--default .select2-selection--single .select2-selection__placeholder { color: var(--mut); }
+.select2-container--default .select2-selection--single .select2-selection__arrow { height: 32px; }
+.select2-dropdown { background: var(--bg-card); border-color: var(--border-light); color: var(--tx); }
+.select2-container--default .select2-search--dropdown .select2-search__field { background: var(--bg-elev); border: 1px solid var(--border); color: var(--tx); border-radius: 6px; }
+.select2-container--default .select2-results__option--selected { background: var(--hover-bg); }
+.select2-container--default .select2-results__option--highlighted.select2-results__option--selectable { background: var(--ac); color: #fff; }
+.select2-container--default.select2-container--disabled .select2-selection--single { background: var(--bg-elev); opacity: .6; }
