@@ -140,6 +140,13 @@ process.stdin.on('data', (d) => (msg += d)).on('end', () => {
     });
     rq.end(body);
   }
+  else if (msg === 'busy') {
+    let i = 0;
+    const iv = setInterval(() => {
+      line({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Grep', input: { pattern: 'x' } }] } });
+      if (++i === 8) { clearInterval(iv); line({ type: 'assistant', message: { content: [{ type: 'text', text: 'finished' }] } }); line({ type: 'result', session_id: 'S', is_error: false }); }
+    }, 150);
+  }
   else if (msg === 'sleep') { require('fs').writeFileSync('pid', String(process.pid)); setTimeout(() => {}, 20000); }
 });
 `, { mode: 0o755 });
@@ -213,6 +220,20 @@ test('handleChat client disconnect kills child and frees lock', async () => {
 test('handleChat timeout sends error', async () => {
   const r = await run({ body: { message: 'sleep' }, timeoutMs: 700 });
   assert.ok(r.events.some((e) => e.error));
+});
+
+test('handleChat timeout is idle-based: a run that keeps producing output outlives it', async () => {
+  const r = await run({ body: { message: 'busy' }, timeoutMs: 500 }); // run takes ~1.2s, output every 150ms
+  assert.ok(!r.events.some((e) => e.error), JSON.stringify(r.events));
+  assert.ok(r.events.some((e) => e.text === 'finished'));
+});
+
+test('handleChat CHAT_MAX_MS caps a busy run', async () => {
+  process.env.CHAT_MAX_MS = '400';
+  try {
+    const r = await run({ body: { message: 'busy' }, timeoutMs: 500 });
+    assert.ok(r.events.some((e) => e.error === 'Timed out'));
+  } finally { delete process.env.CHAT_MAX_MS; }
 });
 
 // ---- model selection ----

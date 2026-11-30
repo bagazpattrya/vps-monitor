@@ -448,8 +448,13 @@ async function handleChat({ req, res, session, body, projects, log }) {
       if (ev.error) resultError = ev.error;
     };
     // Run timeout; it does not fire while the user is being asked to confirm something or tinker is running.
+    // Idle timeout (CHAT_TIMEOUT_MS) resets on every Claude output, so a long run that keeps working is not killed;
+    // CHAT_MAX_MS caps the whole run.
+    const idleMs = parseInt(process.env.CHAT_TIMEOUT_MS, 10) || 300_000;
+    const maxAt = Date.now() + (parseInt(process.env.CHAT_MAX_MS, 10) || 1_800_000);
     const onTimeout = () => { if (run && (run.pending.size || run.busy)) { timer = setTimeout(onTimeout, 1000); return; } child.kill('SIGKILL'); finish('Timed out'); };
-    let timer = setTimeout(onTimeout, parseInt(process.env.CHAT_TIMEOUT_MS, 10) || 300_000);
+    let timer = setTimeout(onTimeout, Math.min(idleMs, maxAt - Date.now()));
+    const bump = () => { if (settled) return; clearTimeout(timer); timer = setTimeout(onTimeout, Math.max(0, Math.min(idleMs, maxAt - Date.now()))); };
 
     res.on('close', () => { // client left (or response already ended)
       if (settled) return;
@@ -466,6 +471,7 @@ async function handleChat({ req, res, session, body, projects, log }) {
     child.stdin.end(prompt);
     child.stderr.on('data', (d) => { errTail = (errTail + d).slice(-500); });
     child.stdout.on('data', (d) => {
+      bump();
       buf += d;
       let i;
       while ((i = buf.indexOf('\n')) >= 0) { handleLine(buf.slice(0, i)); buf = buf.slice(i + 1); }
