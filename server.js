@@ -4309,6 +4309,8 @@ const server = http.createServer(async (req, res) => {
     const from = Math.max(0, parseInt(url.searchParams.get('from'), 10) || 0);
     const to = Math.max(0, parseInt(url.searchParams.get('to'), 10) || 0);
     const report = buildErrorReport(hours, url.searchParams.get('force') === '1', session, from, to);
+    // summary=1: hanya hitungan (badge sidebar), tanpa daftar entry.
+    if (url.searchParams.get('summary') === '1') return send(res, 200, JSON.stringify({ time: report.time, windowHours: report.windowHours, summary: report.summary }));
     return send(res, 200, JSON.stringify(report));
   }
   if (p === '/api/logs/errors/delete' && req.method === 'POST') {

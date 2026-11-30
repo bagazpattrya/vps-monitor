@@ -25,6 +25,30 @@
 
   if (brandBtn) brandBtn.title = 'Toggle Navigation Menu (double-tap Tab)';
 
+  // Badge jumlah error log 24 jam (semua project) di menu Error Logs. Non-admin dapat 403 → badge tidak muncul.
+  const errLink = document.getElementById('navLinkErrors');
+  if (errLink) {
+    const badge = document.createElement('span');
+    badge.className = 'nav-count';
+    badge.hidden = true;
+    errLink.appendChild(badge);
+    const loadErrCount = async () => {
+      if (document.hidden) return;
+      try {
+        const r = await fetch('/api/logs/errors?hours=24&summary=1');
+        if (!r.ok) return;
+        const { summary } = await r.json();
+        const n = (summary && summary.total) || 0;
+        badge.hidden = !n;
+        badge.textContent = n > 999 ? '999+' : String(n);
+        badge.classList.toggle('crit', !!summary.critical);
+        badge.title = `${n} error 24 jam terakhir (${summary.critical || 0} critical)`;
+      } catch { /* abaikan: badge tetap seperti sebelumnya */ }
+    };
+    loadErrCount();
+    setInterval(loadErrCount, 60000);
+  }
+
   // Focus handling is driven by the class change so it also covers mouse open/close.
   let returnFocus = null;
   let wasOpen = isOpen();

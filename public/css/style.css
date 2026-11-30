@@ -1400,3 +1400,7 @@ body:has(.modal-backdrop.open) .wo-fab { display: none; } /* sembunyi saat drawe
 .select2-container--default .select2-results__option--selected { background: var(--hover-bg); }
 .select2-container--default .select2-results__option--highlighted.select2-results__option--selectable { background: var(--ac); color: #fff; }
 .select2-container--default.select2-container--disabled .select2-selection--single { background: var(--bg-elev); opacity: .6; }
+
+/* Badge jumlah di menu sidebar (Error Logs) */
+.nav-count { margin-left: auto; min-width: 20px; padding: 0 6px; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; color: var(--warn-tx); background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(245, 158, 11, 0.3); }
+.nav-count.crit { color: var(--bad-tx); background: rgba(239, 68, 68, 0.14); border-color: rgba(239, 68, 68, 0.35); }
