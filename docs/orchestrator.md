@@ -16,6 +16,7 @@ Data: `data/work-orders.json` (500 WO terakhir), screenshot di `data/wo-shots/` 
 
 `POST /api/wo` body: `{ project_key, context, priority?, goals?[], files_hint?[], limits?{max_budget_usd<=3, timeout_sec<=1800, model}, verification?{target_url, viewport} }`.
 `complete` body: `{ status: COMPLETED|FAILED|OVER_BUDGET|NEEDS_REVIEW, result: {...}, screenshot_b64? }`.
+`mode` (opsional): `build` (default, perbaiki kode di branch `wo/...`) atau `analyze` (agent hanya membaca kode + DB lokal dan menjelaskan penyebab; Edit/Write diblokir, tanpa branch/commit). Hasil analisa ada di `result.analysis` (maks 20000 char). WO analyze yang `COMPLETED` tidak bisa di-approve/direvisi dan boleh dihapus. Worker lama tidak mengenal `mode` (akan build): update worker dulu.
 `result.complexity` (`simple`|`complex`, opsional) + `result.complexity_reason` (maks 300 char): flag dari agent worker. UI `/orders` punya filter kompleksitas supaya audit mulai dari yang complex. Nilai lain dibuang.
 
 Membuat WO dari CLI (belum ada UI): login dulu untuk dapat cookie.
@@ -79,12 +80,21 @@ Pemetaan laporan bug ke WO:
 - `goals`: kriteria selesai, mis. `["form submit tidak error 500"]`.
 - `verification.target_url`: URL halaman bug.
 - `external_ref`: id bug untuk dilacak balik.
+- `db_source`: DB produksi tempat bug terjadi (pilihan dari `db_sources` di `GET /api/wo/projects`). Tanpa ini worker memakai `db_default`, yang bisa salah untuk project multi-DB (mis. `presentracker-hr`).
+- `mode`: `analyze` jika hanya perlu tahu penyebabnya.
 
 ```
 curl -H "Authorization: Bearer $EXT_API_TOKEN" -H 'Content-Type: application/json' \
   -d '{"project_key":"lapila","context":"Bug: ...","priority":"high","external_ref":"BUG-123"}' https://server.microspace.id/api/wo
 curl -H "Authorization: Bearer $EXT_API_TOKEN" https://server.microspace.id/api/wo/WO-bugreport-abc123
 ```
+
+Mode analisa (hanya cari penyebab, tanpa perubahan kode) + DB tempat bug terjadi:
+```
+curl -H "Authorization: Bearer $EXT_API_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"project_key":"presentracker-hr","context":"Kenapa cuti error 500?","mode":"analyze","db_source":"mutiara_hr_db","external_ref":"BUG-123"}' https://server.microspace.id/api/wo
+```
+Poll `GET /api/wo/WO-...` sampai `status` = `COMPLETED` (atau `FAILED`/`OVER_BUDGET`/`NEEDS_REVIEW`); jawabannya di `result.analysis`. `mode` dan `db_source` ikut di respons.
 
 AI chat: body `{ message, project_key?, chatId?, model?, images? }`. `project_key` membatasi Claude ke folder yang di-link ke project itu (`/api/wo/links`); tanpa folder ter-link = 400. Tanpa `project_key` = semua project yang terlihat. Balasan berupa stream SSE (`data: {...}`): `{chatId}` lalu `{text}` / `{tool}` berkali-kali, diakhiri `{done:true}` (atau `{error}`). Kirim `chatId` yang sama untuk melanjutkan percakapan. Claude hanya bisa membaca project (tanpa yang cocok `EXT_API_HIDDEN`), tidak bisa mengubah file. Limit per jam sama dengan user chat lain.
 ```

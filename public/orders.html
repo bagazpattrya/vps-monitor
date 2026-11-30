@@ -141,6 +141,8 @@
       <input id="woProjectSearch" class="input" type="search" style="width:100%;margin-bottom:6px" placeholder="Ketik untuk cari project…" autocomplete="off" />
       <select id="woProject" class="input" style="width:100%"></select>
       <div class="wo-hint" id="woProjectNote" style="margin-top:4px"></div>
+      <label class="wo-lbl">Mode</label>
+      <select id="woMode" class="input" style="width:100%"><option value="build" selected>Build — perbaiki kode (branch + patch untuk di-approve)</option><option value="analyze">Analisa — hanya cari penyebab, tanpa mengubah file</option></select>
       <div id="woDbBox" style="display:none"><div id="woDbSrcBox"><label class="wo-lbl">Sumber DB <span class="wo-hint">(produksi di-restore ke DB lokal worker sebelum agent jalan)</span></label>
       <select id="woDb" class="input" style="width:100%"></select></div>
       <label style="display:flex;gap:6px;align-items:center;margin-top:8px;font-size:12px"><input type="checkbox" id="woDbSync" /> Backup ulang DB dari sumber sebelum agent jalan</label>

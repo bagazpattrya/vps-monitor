@@ -12,6 +12,8 @@ const { spawn } = require('child_process');
 const chats = require('./chats');
 
 const COMPLEXITY = ['simple', 'complex'];
+const MODES = ['build', 'analyze']; // analyze = agent hanya membaca + menjelaskan, tanpa branch/commit
+const MAX_ANALYSIS = 20000;
 const FINAL = ['COMPLETED', 'FAILED', 'OVER_BUDGET', 'NEEDS_REVIEW']; // status yang boleh dilaporkan worker setelah menjalankan agent
 const MERGE_RESULTS = ['MERGED', 'MERGE_FAILED'];
 const CLEANUP_RESULTS = ['DONE', 'SKIPPED', 'FAILED']; // laporan worker setelah mencoba menghapus branch WO yang di-reject
@@ -21,6 +23,8 @@ const REVISABLE = [...REVIEWABLE, 'REJECTED', 'FAILED', 'OVER_BUDGET']; // boleh
 const MAX_REVISIONS = 20;
 const DONE = ['COMPLETED', 'FAILED', 'OVER_BUDGET', 'NEEDS_REVIEW', 'REJECTED', 'MERGED', 'MERGE_FAILED']; // boleh dipangkas
 const DELETABLE = ['NEEDS_REVIEW', 'MERGED', 'REJECTED', 'FAILED', 'OVER_BUDGET']; // selesai dan tidak menunggu keputusan; boleh dihapus admin
+// WO analyze yang COMPLETED tidak punya apa pun untuk di-merge, jadi juga sudah final
+const deletable = (w) => DELETABLE.includes(w.status) || (w.status === 'COMPLETED' && w.payload && w.payload.mode === 'analyze');
 const MAX_LINK_REPOS = 50;
 const MAX_PATCH = 200 * 1024;
 const MODELS = ['haiku', 'sonnet', 'opus'];
@@ -51,6 +55,7 @@ function validate(b) {
   if (l.model !== undefined && !MODELS.includes(l.model)) return 'model harus salah satu: ' + MODELS.join(',');
   if (b.external_ref !== undefined && !str(b.external_ref, 100)) return 'external_ref opsional: string maks 100 karakter';
   if (b.priority !== undefined && !PRIORITIES.includes(b.priority)) return 'priority harus salah satu: ' + PRIORITIES.join(',');
+  if (b.mode !== undefined && !MODES.includes(b.mode)) return 'mode harus salah satu: ' + MODES.join(',');
   const v = b.verification;
   if (v !== undefined && (typeof v !== 'object' || v === null || (v.target_url !== undefined && !str(v.target_url, 300)))) return 'verification tidak valid';
   return null;
@@ -296,6 +301,7 @@ function create(opts = {}) {
     if (!/^wo\/[\w.-]+$/.test(result.branch || '')) delete result.branch;
     // Flag dari agent: dipakai untuk memprioritaskan audit (complex dulu). Nilai selain simple|complex dibuang.
     if (!COMPLEXITY.includes(result.complexity)) delete result.complexity;
+    if (typeof result.analysis === 'string') result.analysis = result.analysis.slice(0, MAX_ANALYSIS); else delete result.analysis; // jawaban penuh mode analyze
     if (typeof result.complexity_reason === 'string') result.complexity_reason = result.complexity_reason.slice(0, 300); else delete result.complexity_reason;
 
     let shot = null;
@@ -352,6 +358,7 @@ function create(opts = {}) {
       if (dbSource) w.payload.db_source = dbSource;
       if (typeof b.db_sync === 'boolean') w.payload.db_sync = b.db_sync; // true = paksa restore DB, false = pakai DB lokal apa adanya, kosong = ikut TTL worker
       if (b.external_ref) w.payload.external_ref = b.external_ref; // id tiket dari sistem luar (mis. bug report)
+      if (b.mode === 'analyze') w.payload.mode = 'analyze'; // tanpa field = build (worker lama selalu build)
       if (imgs.length) w.payload.images = saveImgs(w.id, imgs);
       wos.push(w); prune(); save();
       audit(session.user, 'wo.create', w.id, b.project_key);
@@ -389,7 +396,7 @@ function create(opts = {}) {
       for (const id of new Set(b.ids)) {
         const i = wos.findIndex((x) => x.id === id);
         if (i < 0) skipped.push({ id, reason: 'tidak ada' });
-        else if (!DELETABLE.includes(wos[i].status)) skipped.push({ id, reason: 'status ' + wos[i].status });
+        else if (!deletable(wos[i])) skipped.push({ id, reason: 'status ' + wos[i].status });
         else if (wos[i].cleanup && ['PENDING', 'RUNNING'].includes(wos[i].cleanup.state)) skipped.push({ id, reason: 'menunggu cleanup branch di worker' });
         else { rmFiles(wos.splice(i, 1)[0]); deleted.push(id); }
       }

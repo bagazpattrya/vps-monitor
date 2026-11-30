@@ -10,6 +10,7 @@ const REVISABLE = [...REVIEWABLE, 'REJECTED', 'FAILED', 'OVER_BUDGET']; // sama 
 const canRevise = w => REVISABLE.includes(w.status) && !!(((w.result || {}).branch && (w.result || {}).head_sha) || w.revision)
   && !(w.cleanup && ['RUNNING', 'DONE'].includes(w.cleanup.state));
 const DELETABLE = ['NEEDS_REVIEW', 'MERGED', 'REJECTED', 'FAILED', 'OVER_BUDGET']; // sama dengan server
+const canDelete = w => DELETABLE.includes(w.status) || (w.status === 'COMPLETED' && w.mode === 'analyze');
 const PRIORITIES = ['highest', 'high', 'medium', 'low', 'lowest']; // sama dengan server
 const QUEUED = ['PENDING', 'APPROVED']; // prioritas boleh diubah
 let links = {};
@@ -122,16 +123,16 @@ function render() {
   const active = orders.filter(w => ACTIVE.includes(w.status)).length;
   $('woBadge').textContent = `${orders.length} total · ${active} aktif`;
   shown = rows;
-  [...selected].forEach(id => { const w = orders.find(x => x.id === id); if (!w || !DELETABLE.includes(w.status)) selected.delete(id); });
+  [...selected].forEach(id => { const w = orders.find(x => x.id === id); if (!w || !canDelete(w)) selected.delete(id); });
   syncSel();
   if (!rows.length) {
     $('woList').innerHTML = `<tr><td colspan="8" style="color:var(--mut)">${orders.length ? 'Tidak ada yang cocok dengan filter.' : 'Belum ada Work Order. Klik “+ Work Order”.'}</td></tr>`;
     return;
   }
   const row = w => `<tr data-id="${escHtml(w.id)}">
-    <td>${DELETABLE.includes(w.status) ? `<input type="checkbox" class="wo-chk" data-id="${escHtml(w.id)}"${selected.has(w.id) ? ' checked' : ''}>` : ''}</td>
+    <td>${canDelete(w) ? `<input type="checkbox" class="wo-chk" data-id="${escHtml(w.id)}"${selected.has(w.id) ? ' checked' : ''}>` : ''}</td>
     <td><code>${escHtml(w.id)}</code></td>
-    <td><span class="wo-st ${escHtml(w.status)}">${escHtml(w.status)}</span>${ACTIVE.includes(w.status) ? ` <span class="wo-pr ${escHtml(w.priority)}" title="Prioritas antrean">${escHtml(w.priority)}</span>` : ''}${cx(w) !== 'none' ? ` <span class="wo-cx ${cx(w)}">${cx(w)}</span>` : ''}</td>
+    <td><span class="wo-st ${escHtml(w.status)}">${escHtml(w.status)}</span>${ACTIVE.includes(w.status) ? ` <span class="wo-pr ${escHtml(w.priority)}" title="Prioritas antrean">${escHtml(w.priority)}</span>` : ''}${cx(w) !== 'none' ? ` <span class="wo-cx ${cx(w)}">${cx(w)}</span>` : ''}${w.mode === 'analyze' ? ' <span class="wo-pr" title="Mode analisa: tanpa perubahan kode">analisa</span>' : ''}</td>
     <td>${escHtml(w.project_key)}</td>
     <td class="wo-ctx" title="${escHtml(w.context)}">${escHtml(w.context)}</td>
     <td>${fmtUsd(w.cost_usd)}</td>
@@ -150,7 +151,7 @@ function render() {
 function syncSel() {
   $('woDelSel').style.display = selected.size ? '' : 'none';
   $('woDelSel').textContent = `Hapus terpilih (${selected.size})`;
-  const del = shown.filter(w => DELETABLE.includes(w.status));
+  const del = shown.filter(w => canDelete(w));
   $('woCheckAll').checked = del.length > 0 && del.every(w => selected.has(w.id));
 }
 
@@ -161,6 +162,7 @@ function rowActions(w) {
   const a = (act, cls, txt, tip) => `<button class="btn-sm ${cls} wo-act" data-act="${act}" data-id="${escHtml(w.id)}" title="${escHtml(tip)}">${txt}</button>`;
   const st = (txt, tip, color) => `<span class="wo-prog" style="font-size:12px;color:var(${color || '--mut'})" title="${escHtml(tip || '')}">${escHtml(txt)}</span>`;
   const rv = canRevise(w) ? a('revise', '', 'Revisi', 'Kirim balik ke worker dengan catatan, dikerjakan di branch yang sama') : '';
+  if (w.mode === 'analyze' && w.status === 'COMPLETED') return st('analisa selesai', 'Buka detail untuk membaca hasil analisa');
   if (REVIEWABLE.includes(w.status)) return ((w.result || {}).head_sha ? a('approve', 'ok', 'Approve', 'Merge ke branch target, lalu pilih folder dev/produksi yang di-pull') : '') + rv + a('reject', 'danger', 'Reject', 'Tolak WO');
   if (rv) return rv;
   let scope = SCOPE_TXT[w.pull_scope] || 'dev';
@@ -225,9 +227,9 @@ $('woComplexFilter').addEventListener('change', render);
 $('woRefresh').addEventListener('click', load);
 try { $('woGroup').value = localStorage.getItem('woGroup') || ''; } catch { /* storage diblokir */ }
 $('woGroup').addEventListener('change', () => { try { localStorage.setItem('woGroup', $('woGroup').value); } catch { /* abaikan */ } render(); });
-$('woSelDone').addEventListener('click', () => { shown.filter(w => DELETABLE.includes(w.status)).forEach(w => selected.add(w.id)); render(); });
+$('woSelDone').addEventListener('click', () => { shown.filter(w => canDelete(w)).forEach(w => selected.add(w.id)); render(); });
 $('woCheckAll').addEventListener('change', e => {
-  shown.filter(w => DELETABLE.includes(w.status)).forEach(w => (e.target.checked ? selected.add(w.id) : selected.delete(w.id)));
+  shown.filter(w => canDelete(w)).forEach(w => (e.target.checked ? selected.add(w.id) : selected.delete(w.id)));
   render();
 });
 // Hapus butuh dua klik; hanya id yang dipilih (dan tampil) yang dikirim.
@@ -262,6 +264,8 @@ function openDetail(id) {
   let h = kv([
     ['Status', `<span class="wo-st ${escHtml(w.status)}">${escHtml(w.status)}</span>`, true],
     ['Project', w.project_key],
+    ['Mode', w.mode === 'analyze' ? 'Analisa (tanpa perubahan kode)' : 'Build'],
+    ['Sumber DB', w.db_source || ''],
     ['Prioritas', QUEUED.includes(w.status)
       ? `<select id="woPrioEdit" class="input">${PRIORITIES.map(p => `<option value="${p}"${p === w.priority ? ' selected' : ''}>${p}</option>`).join('')}</select> <span id="woPrioErr" style="color:var(--bad)"></span>`
       : escHtml(w.priority), true],
@@ -295,11 +299,13 @@ function openDetail(id) {
   if ((w.revisions || []).length) h += `<div class="wo-lbl">Riwayat revisi</div><div class="wo-pre">${escHtml(w.revisions.map((x, i) => `#${i + 1} · ${x.by || ''} · ${fmtTime(x.at)} (dari ${x.from_status})\n${x.note}`
     + ((x.goals || []).length ? `\nGoals: ${x.goals.join('; ')}` : '') + ((x.files_hint || []).length ? `\nFile: ${x.files_hint.join(', ')}` : '')
     + ((x.images || []).length ? `\n${x.images.length} gambar (lihat Lampiran)` : '')).join('\n\n'))}</div>`;
+  if (r.analysis) h += `<div class="wo-lbl">Hasil analisa</div><div class="wo-pre">${escHtml(r.analysis)}</div>`;
   if (r.patch) h += `<div class="wo-lbl">Patch${r.patch_truncated ? ' (dipotong 200 KB)' : ''}</div><div class="wo-pre wo-patch">${renderPatch(r.patch)}</div>`;
   if (r.diff_stat) h += `<div class="wo-lbl">Diff</div><div class="wo-pre">${escHtml(r.diff_stat)}</div>`;
   if (r.logs) h += `<div class="wo-lbl">Log / jawaban agent</div><div class="wo-pre">${escHtml(r.logs)}</div>`;
   if (w.screenshot_url) h += `<div class="wo-lbl">Screenshot</div><a href="${escHtml(w.screenshot_url)}" class="zoom"><img class="wo-shot" src="${escHtml(w.screenshot_url)}" alt="screenshot"></a>`;
-  if (REVIEWABLE.includes(w.status)) {
+  if (w.mode === 'analyze' && w.status === 'COMPLETED') h += '<p style="color:var(--mut);font-size:12px">WO analisa: tidak ada yang di-merge. Untuk memperbaiki, buat WO baru mode Build.</p>';
+  else if (REVIEWABLE.includes(w.status)) {
     h += r.head_sha
       ? `<div class="wo-actions"><button class="btn-sm ok" id="woApprove">Approve</button>${canRevise(w) ? '<button class="btn-sm" id="woRevise">Revisi</button>' : ''}<button class="btn-sm danger" id="woReject">Reject</button><span id="woActErr"></span></div>
          <p style="color:var(--mut);font-size:12px">Approve membuat worker di laptop me-merge <code>${escHtml(r.branch || '')}</code> ke branch target yang diatur di <code>projects.json</code> laptop, lalu push. Setelah MERGED, VPS otomatis <code>git pull</code> folder yang ter-link: pilih folder dev/produksi yang di-pull saat Approve. Folder dengan perubahan lokal dilewati. ${w.status === 'NEEDS_REVIEW' ? '<strong>Status NEEDS_REVIEW: ada masalah, baca log dulu.</strong>' : ''}</p>`
@@ -483,6 +489,7 @@ $('woNewSubmit').addEventListener('click', async () => {
   if (goals.length) body.goals = goals;
   const files = lines($('woFiles').value);
   if (files.length) body.files_hint = files;
+  if ($('woMode').value === 'analyze') body.mode = 'analyze';
   if ($('woDbSrcBox').style.display !== 'none' && $('woDb').value) body.db_source = $('woDb').value;
   if ($('woDbBox').style.display !== 'none') body.db_sync = $('woDbSync').checked;
   if (pending.length) body.images = pending.map(p => p.dataUrl);

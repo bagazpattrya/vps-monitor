@@ -371,6 +371,22 @@ test('delete: hanya MERGED/REJECTED/FAILED/OVER_BUDGET; sisanya skipped', async 
   t.close();
 });
 
+test('mode analyze: payload ke worker, analysis disimpan, tidak bisa approve, boleh dihapus', async () => {
+  const t = await boot();
+  assert.strictEqual((await t.call('POST', '/api/wo', null, { ...good, mode: 'x' })).status, 400);
+  const { wo } = await (await t.call('POST', '/api/wo', null, { ...good, mode: 'analyze', priority: 'highest' })).json();
+  assert.strictEqual(wo.mode, 'analyze');
+  const next = await (await t.call('GET', '/api/wo/next', 'wrk')).json();
+  assert.strictEqual(next.wo.mode, 'analyze');
+  await t.call('POST', `/api/wo/${next.wo.id}/complete`, 'wrk', { status: 'COMPLETED', result: { analysis: 'x'.repeat(30000), branch: 'wo/x-0' } });
+  const d = (await (await t.call('GET', `/api/wo/${next.wo.id}`)).json()).wo;
+  assert.strictEqual(d.result.analysis.length, 20000);
+  assert.strictEqual((await t.call('POST', `/api/wo/${next.wo.id}/approve`, null, {})).status, 409);
+  assert.deepStrictEqual((await (await t.call('POST', '/api/wo/delete', null, { ids: [next.wo.id] })).json()).deleted, [next.wo.id]);
+  assert.strictEqual((await (await t.call('POST', '/api/wo', null, { ...good, mode: 'build' })).json()).wo.mode, undefined); // build = default, tanpa field
+  t.close();
+});
+
 // ---- cleanup branch setelah reject ----
 const nextC = async (t, q = '?cleanup=1') => (await t.call('GET', '/api/wo/next' + q, 'wrk')).json();
 
