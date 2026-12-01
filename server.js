@@ -4761,9 +4761,9 @@ const server = http.createServer(async (req, res) => {
     return send(res, 200, JSON.stringify({ ok: true }));
   }
   if (p === '/api/git/projects') {
-    const projects = getGitProjects().filter((x) => !isHidden(session, [x.name, x.relPath]));
+    const repos = getGitProjects().filter((x) => !isHidden(session, [x.name, x.relPath]));
     const cats = loadGitCategories();
-    const safe = projects.map(({ path: _p, ...rest }) => ({ ...rest, category: cats[rest.relPath] || (rest.isDev ? 'dev' : ''), categoryAuto: !cats[rest.relPath] })); // hide absolute path
+    const safe = repos.map(({ path: _p, ...rest }) => ({ ...rest, category: cats[rest.relPath] || (rest.isDev ? 'dev' : ''), categoryAuto: !cats[rest.relPath], remote: projects.remoteInfo(rest.remote).remote })); // hide absolute path; remote dinormalisasi (tanpa kredensial, ssh/https github jadi satu)
     return send(res, 200, JSON.stringify({ time: Date.now(), scanRoot: SCAN_ROOT, projects: safe }));
   }
   if (p === '/api/git/db/sources' && req.method === 'GET') {

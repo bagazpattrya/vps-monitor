@@ -1443,32 +1443,33 @@ function updateBatchButton() {
   });
 }
 
-// Project WO (key -> relPath folder VPS) untuk filter; admin-only, kosong bila tidak bisa dimuat.
-let gitWoProjects = [];
 // Kategori yang ditutup (disimpan per browser). '' = "Tanpa kategori".
 let gitCollapsed = new Set();
 try { gitCollapsed = new Set(JSON.parse(localStorage.getItem('gitCollapsed') || '[]')); } catch {}
 const gitSaveCollapsed = () => { try { localStorage.setItem('gitCollapsed', JSON.stringify([...gitCollapsed])); } catch {} };
 
+// Filter project = git remote: semua folder (dev, prod, dst.) yang di-clone dari repo yang sama.
+const gitRemoteName = r => r.split('/').pop() || r;
 function fillGitProjFilter() {
   const sel = $('gitProjFilter');
   let keep = sel.value;
   if (!sel.dataset.init) { try { keep = localStorage.getItem('gitProjFilter') || ''; } catch {} sel.dataset.init = '1'; }
-  sel.innerHTML = '<option value="">Semua project</option>' + gitWoProjects.map(p => `<option value="${escHtml(p.key)}">${escHtml(p.key)} (${p.repos.length})</option>`).join('');
-  sel.value = gitWoProjects.some(p => p.key === keep) ? keep : '';
-  sel.style.display = gitWoProjects.length ? '' : 'none';
+  const count = {};
+  rawGitProjects.forEach(r => { if (r.remote) count[r.remote] = (count[r.remote] || 0) + 1; });
+  const remotes = Object.keys(count).sort((a, b) => gitRemoteName(a).localeCompare(gitRemoteName(b)));
+  sel.innerHTML = '<option value="">Semua project</option>' + remotes.map(r => `<option value="${escHtml(r)}" title="${escHtml(r)}">${escHtml(gitRemoteName(r))} (${count[r]})</option>`).join('');
+  sel.value = count[keep] ? keep : '';
 }
 
 function renderGitProjects() {
   const q = ($('gitSearch').value || '').trim().toLowerCase();
-  const pk = $('gitProjFilter').value;
-  const proj = pk && gitWoProjects.find(p => p.key === pk);
-  const inProj = proj ? new Set(proj.repos) : null;
-  const filtered = rawGitProjects.filter(r => (!inProj || inProj.has(r.relPath)) && (
+  const rf = $('gitProjFilter').value;
+  const filtered = rawGitProjects.filter(r => (!rf || r.remote === rf) && (
     !q ||
     r.name.toLowerCase().includes(q) ||
     r.group.toLowerCase().includes(q) ||
     (r.category || '').toLowerCase().includes(q) ||
+    (r.remote || '').toLowerCase().includes(q) ||
     r.branch.toLowerCase().includes(q) ||
     r.hash.toLowerCase().includes(q) ||
     r.message.toLowerCase().includes(q)
@@ -1481,25 +1482,30 @@ function renderGitProjects() {
     return;
   }
 
+  // Grup: 'project' = per git remote (semua folder dari repo yang sama), 'category' = per kategori.
+  const byProject = $('gitGroup').value === 'project';
   const groups = {};
   for (const item of filtered) {
-    const g = item.category || '';
+    // prefix 'p:' supaya status collapse per mode tidak tercampur
+    const g = byProject ? 'p:' + (item.remote || '') : (item.category || '');
     if (!groups[g]) groups[g] = [];
     groups[g].push(item);
   }
-  // A-Z, "Tanpa kategori" selalu terakhir
-  const cats = Object.keys(groups).sort((a, b) => (a === '') - (b === '') || a.localeCompare(b));
+  const isNone = k => k === '' || k === 'p:';
+  const labelOf = k => byProject ? (k === 'p:' ? 'Tanpa remote' : gitRemoteName(k.slice(2))) : (k ? k.toUpperCase() : 'Tanpa kategori');
+  // A-Z, grup "Tanpa ..." selalu terakhir
+  const cats = Object.keys(groups).sort((a, b) => isNone(a) - isNone(b) || labelOf(a).localeCompare(labelOf(b)));
 
   $('gitList').innerHTML = cats.map(cat => {
     const items = groups[cat];
-    const open = !!q || !gitCollapsed.has(cat); // saat mencari, kategori yang cocok selalu terbuka
-    const label = cat ? cat.toUpperCase() : 'Tanpa kategori';
+    const open = !!q || !gitCollapsed.has(cat); // saat mencari, grup yang cocok selalu terbuka
+    const label = labelOf(cat);
     return `
       <div class="git-group${open ? '' : ' collapsed'}" data-grp="${escHtml(cat)}">
         <div class="git-group-head">
           <span class="git-group-title">
             <input type="checkbox" class="git-check group-check" title="Select all in ${escHtml(label)}" />
-            <button type="button" class="git-cat-toggle" data-cat-toggle="${escHtml(cat)}" aria-expanded="${open}">${escHtml(label)}</button>
+            <button type="button" class="git-cat-toggle" data-cat-toggle="${escHtml(cat)}" aria-expanded="${open}"${byProject && !isNone(cat) ? ` title="${escHtml(cat.slice(2))}"` : ''}>${escHtml(label)}</button>
           </span>
           <span class="badge"><strong>${items.length}</strong> repos</span>
         </div>
@@ -1554,12 +1560,8 @@ async function gitProjects() {
   if (!rawGitProjects.length) list.innerHTML = gitSkeletonHtml();
   else list.classList.add('is-refreshing'); // data lama tetap tampil, redup, sampai scan selesai
   try {
-    const [d, wp] = await Promise.all([
-      j('/api/git/projects'),
-      j('/api/wo/projects').catch(() => ({})) // admin-only; non-admin dapat 403 → filter disembunyikan
-    ]);
+    const d = await j('/api/git/projects');
     rawGitProjects = d.projects || [];
-    gitWoProjects = (wp.projects || []).filter(p => p.repos && p.repos.length).sort((a, b) => a.key.localeCompare(b.key));
     fillGitProjFilter();
     scanRootDir = d.scanRoot || '';
     renderGitProjects();
@@ -2960,6 +2962,8 @@ $('rnStart').addEventListener('click', rnSubmit);
 
 // UI Events
 $('gitSearch').addEventListener('input', renderGitProjects);
+try { $('gitGroup').value = localStorage.getItem('gitGroup') || 'project'; } catch {}
+$('gitGroup').addEventListener('change', () => { try { localStorage.setItem('gitGroup', $('gitGroup').value); } catch {} renderGitProjects(); });
 $('gitProjFilter').addEventListener('change', () => { try { localStorage.setItem('gitProjFilter', $('gitProjFilter').value); } catch {} renderGitProjects(); });
 
 $('gitRefresh').addEventListener('click', () => {
