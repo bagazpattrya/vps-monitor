@@ -1443,16 +1443,36 @@ function updateBatchButton() {
   });
 }
 
+// Project WO (key -> relPath folder VPS) untuk filter; admin-only, kosong bila tidak bisa dimuat.
+let gitWoProjects = [];
+// Kategori yang ditutup (disimpan per browser). '' = "Tanpa kategori".
+let gitCollapsed = new Set();
+try { gitCollapsed = new Set(JSON.parse(localStorage.getItem('gitCollapsed') || '[]')); } catch {}
+const gitSaveCollapsed = () => { try { localStorage.setItem('gitCollapsed', JSON.stringify([...gitCollapsed])); } catch {} };
+
+function fillGitProjFilter() {
+  const sel = $('gitProjFilter');
+  let keep = sel.value;
+  if (!sel.dataset.init) { try { keep = localStorage.getItem('gitProjFilter') || ''; } catch {} sel.dataset.init = '1'; }
+  sel.innerHTML = '<option value="">Semua project</option>' + gitWoProjects.map(p => `<option value="${escHtml(p.key)}">${escHtml(p.key)} (${p.repos.length})</option>`).join('');
+  sel.value = gitWoProjects.some(p => p.key === keep) ? keep : '';
+  sel.style.display = gitWoProjects.length ? '' : 'none';
+}
+
 function renderGitProjects() {
   const q = ($('gitSearch').value || '').trim().toLowerCase();
-  const filtered = rawGitProjects.filter(r =>
+  const pk = $('gitProjFilter').value;
+  const proj = pk && gitWoProjects.find(p => p.key === pk);
+  const inProj = proj ? new Set(proj.repos) : null;
+  const filtered = rawGitProjects.filter(r => (!inProj || inProj.has(r.relPath)) && (
     !q ||
     r.name.toLowerCase().includes(q) ||
     r.group.toLowerCase().includes(q) ||
+    (r.category || '').toLowerCase().includes(q) ||
     r.branch.toLowerCase().includes(q) ||
     r.hash.toLowerCase().includes(q) ||
     r.message.toLowerCase().includes(q)
-  );
+  ));
 
   $('gitCount').textContent = filtered.length;
   if (!filtered.length) {
@@ -1463,19 +1483,23 @@ function renderGitProjects() {
 
   const groups = {};
   for (const item of filtered) {
-    const g = item.group || 'Projects';
+    const g = item.category || '';
     if (!groups[g]) groups[g] = [];
     groups[g].push(item);
   }
+  // A-Z, "Tanpa kategori" selalu terakhir
+  const cats = Object.keys(groups).sort((a, b) => (a === '') - (b === '') || a.localeCompare(b));
 
-  $('gitList').innerHTML = Object.keys(groups).sort().map(grpName => {
-    const items = groups[grpName];
+  $('gitList').innerHTML = cats.map(cat => {
+    const items = groups[cat];
+    const open = !!q || !gitCollapsed.has(cat); // saat mencari, kategori yang cocok selalu terbuka
+    const label = cat ? cat.toUpperCase() : 'Tanpa kategori';
     return `
-      <div class="git-group" data-grp="${grpName}">
+      <div class="git-group${open ? '' : ' collapsed'}" data-grp="${escHtml(cat)}">
         <div class="git-group-head">
           <span class="git-group-title">
-            <input type="checkbox" class="git-check group-check" title="Select all in ${grpName}" />
-            ${grpName}
+            <input type="checkbox" class="git-check group-check" title="Select all in ${escHtml(label)}" />
+            <button type="button" class="git-cat-toggle" data-cat-toggle="${escHtml(cat)}" aria-expanded="${open}">${escHtml(label)}</button>
           </span>
           <span class="badge"><strong>${items.length}</strong> repos</span>
         </div>
@@ -1530,8 +1554,13 @@ async function gitProjects() {
   if (!rawGitProjects.length) list.innerHTML = gitSkeletonHtml();
   else list.classList.add('is-refreshing'); // data lama tetap tampil, redup, sampai scan selesai
   try {
-    const d = await j('/api/git/projects');
+    const [d, wp] = await Promise.all([
+      j('/api/git/projects'),
+      j('/api/wo/projects').catch(() => ({})) // admin-only; non-admin dapat 403 → filter disembunyikan
+    ]);
     rawGitProjects = d.projects || [];
+    gitWoProjects = (wp.projects || []).filter(p => p.repos && p.repos.length).sort((a, b) => a.key.localeCompare(b.key));
+    fillGitProjFilter();
     scanRootDir = d.scanRoot || '';
     renderGitProjects();
   } catch (e) {
@@ -2931,6 +2960,7 @@ $('rnStart').addEventListener('click', rnSubmit);
 
 // UI Events
 $('gitSearch').addEventListener('input', renderGitProjects);
+$('gitProjFilter').addEventListener('change', () => { try { localStorage.setItem('gitProjFilter', $('gitProjFilter').value); } catch {} renderGitProjects(); });
 
 $('gitRefresh').addEventListener('click', () => {
   if ($('gitRefresh').classList.contains('is-loading')) return;
@@ -3191,6 +3221,14 @@ async function doComposerUpdate(rel) {
 }
 
 $('gitList').addEventListener('click', async (e) => {
+  const catTog = e.target.closest('.git-cat-toggle');
+  if (catTog) {
+    const c = catTog.dataset.catToggle;
+    if (gitCollapsed.has(c)) gitCollapsed.delete(c); else gitCollapsed.add(c);
+    gitSaveCollapsed();
+    renderGitProjects();
+    return;
+  }
   const dbsyncBtn = e.target.closest('.act-dbsync');
   if (dbsyncBtn) { closePullMenus(); openDbSyncModal(dbsyncBtn.dataset.rel); return; }
   const catBtn = e.target.closest('.act-cat');

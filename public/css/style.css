@@ -720,6 +720,11 @@ code {
 @media (max-width: 640px) {
   .git-group-items { grid-template-columns: 1fr; }
 }
+.git-cat-toggle { display: inline-flex; align-items: center; gap: 6px; background: none; border: 0; padding: 0; color: inherit; font: inherit; cursor: pointer; }
+.git-cat-toggle::before { content: '▾'; color: var(--mut); transition: transform .15s ease; }
+.git-group.collapsed .git-cat-toggle::before { transform: rotate(-90deg); }
+.git-group.collapsed .git-group-head { margin-bottom: 0; }
+.git-group.collapsed .git-group-items { display: none; }
 .git-item {
   display: flex;
   align-items: center;
