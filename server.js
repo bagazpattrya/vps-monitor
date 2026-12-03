@@ -991,6 +991,7 @@ function discoverLogSources() {
         add(path.join(dir, name), {
           id: 'project:' + rel,
           project: p.name,
+          relPath: p.relPath,
           source: sub + '/' + name,
           system: false,
         });
@@ -1258,8 +1259,23 @@ function buildErrorReport(hours, force = false, session = null, from = 0, to = 0
     sourceCounts.set(e.sourceId, c);
   }
 
-  const sources = visibleSources.map((s) => ({
+  // Kategori dibaca tiap report (bukan di cache log) supaya "Ubah Kategori" langsung berlaku.
+  // Tanpa override: repo dev = 'dev', sisanya (termasuk log sistem) = 'production'.
+  const cats = loadGitCategories();
+  const categoryById = new Map(visibleSources.map((s) => {
+    const cat = String(cats[s.relPath] || (!s.system && isDevProjectName(s.project) ? 'dev' : 'production')).toLowerCase();
+    return [s.id, cat === 'prod' ? 'production' : cat];
+  }));
+  summary.production = { critical: 0, total: 0 };
+  for (const e of entries) {
+    if (categoryById.get(e.sourceId) !== 'production') continue;
+    summary.production.total++;
+    if (e.critical) summary.production.critical++;
+  }
+
+  const sources = visibleSources.map(({ relPath: _r, ...s }) => ({
     ...s,
+    category: categoryById.get(s.id),
     counts: sourceCounts.get(s.id) || { critical: 0, error: 0, warning: 0, total: 0 },
   }));
   summary.activeSources = sources.filter((s) => s.counts.total > 0).length;
@@ -1280,6 +1296,7 @@ function buildErrorReport(hours, force = false, session = null, from = 0, to = 0
       level: e.level,
       critical: e.critical,
       project: e.project,
+      category: categoryById.get(e.sourceId),
       source: e.source,
       message: scrubLogText(e.message),
       detail: scrubLogText(e.detail),

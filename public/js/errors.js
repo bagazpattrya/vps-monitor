@@ -121,6 +121,15 @@ function renderErrorProjects() {
   if (want && projects.includes(want)) sel.value = want;
 }
 
+function renderErrorCategories() {
+  const sel = $('errorCategory');
+  const cur = sel.value;
+  const cats = [...new Set(errorSorted.map(e => e.category))].sort();
+  if (cur && !cats.includes(cur)) cats.push(cur); // pilihan tetap ada walau sedang 0 entry
+  sel.innerHTML = '<option value="">All categories</option>' + cats.map(c => `<option value="${escHtml(c)}">${escHtml(c)}</option>`).join('');
+  sel.value = cur;
+}
+
 function syncErrorSelection() {
   const bar = $('errorSelectionBar');
   if (!bar) return;
@@ -148,8 +157,10 @@ function renderErrors() {
   if (!errorData) return;
   const q = ($('errorSearch').value || '').trim().toLowerCase();
   const project = $('errorProject').value;
+  const category = $('errorCategory').value;
   const entries = errorSorted.filter(e => {
     if (project && e.project !== project) return false;
+    if (category && e.category !== category) return false;
     if (errorLevel === 'critical' && !e.critical) return false;
     if (errorLevel === 'error' && e.level !== 'ERROR') return false;
     if (errorLevel === 'warning' && e.level !== 'WARNING') return false;
@@ -310,7 +321,7 @@ async function errors(force = false, quiet = false) {
     }
     const d = await j(`/api/logs/errors?${qs}${force ? '&force=1' : ''}`);
     // Polling otomatis: kalau data sama, jangan render ulang (hindari kedip / reset scroll & seleksi).
-    const sig = JSON.stringify((d.entries || []).map(e => e.id));
+    const sig = JSON.stringify((d.entries || []).map(e => [e.id, e.category]));
     if (quiet && errorData && sig === errorSig) return;
     errorSig = sig;
     errorData = d;
@@ -321,6 +332,7 @@ async function errors(force = false, quiet = false) {
       for (const id of [...errorSelected]) if (!alive.has(id)) errorSelected.delete(id);
     } else errorSelected.clear();
     renderErrorProjects();
+    renderErrorCategories();
     renderErrors();
   } catch (e) {
     if (quiet && errorData) return;
@@ -368,6 +380,8 @@ function setProject(name, push = true) {
 }
 window.addEventListener('popstate', () => setProject(new URLSearchParams(location.search).get('project') || '', false));
 if ($('errorProject')) $('errorProject').addEventListener('change', () => setProject($('errorProject').value));
+// Seleksi dibuang: baris yang tersembunyi oleh filter tidak boleh ikut terhapus.
+$('errorCategory').addEventListener('change', () => { errorSelected.clear(); rerenderErrors(); });
 if ($('errorBack')) $('errorBack').addEventListener('click', () => setProject(''));
 if ($('errorWindow')) $('errorWindow').addEventListener('change', () => {
   const custom = $('errorWindow').value === 'custom';
