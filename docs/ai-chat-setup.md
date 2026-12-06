@@ -39,6 +39,15 @@ If a check in step 5 or 6 fails, do not enable the chat for users until it is fi
 - What Claude can really read is decided by the OS permissions of `claude-ro`. To let it read system logs such as `/var/log/nginx`, add it to the right group, for example `sudo usermod -aG adm claude-ro`, then restart the monitor. Only add what you are willing to show in the chat.
 - `Grep` and `Glob` skip files ignored by `.gitignore`, which includes most Laravel `storage/logs/*.log`. Claude is told to find the log with `Glob` and then pass the exact file path to `Grep` (or use `Read`).
 
+## Hidden keywords in the chat
+
+`hiddenKeywords` (per user, plus the global ones) limit the chat for everyone except superadmins, in three ways:
+- A message that contains a hidden keyword is refused with "Project not found" before Claude starts, and no chat is created.
+- Claude's answers and tool labels that contain a hidden keyword are replaced by a short notice, both in the stream and in the saved chat.
+- Only the folders of visible projects are given to Claude (and, in shell mode, mounted in `bwrap`).
+
+Keywords match whole words, case-insensitive. They stop accidental exposure; the folder scope and the OS permissions of `claude-ro` remain the real barrier.
+
 ## Commands with approval (optional, admins and superadmins)
 
 1. Install bubblewrap if it is missing: `sudo apt install bubblewrap`.
@@ -46,7 +55,7 @@ If a check in step 5 or 6 fails, do not enable the chat for users until it is fi
 3. The chat header then says "read-only · commands need approval". When Claude wants to run a command that can change something, a card shows the exact command with **Approve** and **Deny**. No answer within 5 minutes means deny. Clearly read-only commands (such as `ls`, `cat`, `echo`) are run by Claude Code without asking. Every decision is written to the Activity Log as `chat.run`.
 4. The whole Claude process runs inside `bwrap` with a read-only filesystem (only a private `/tmp` and the home of `claude-ro` are writable), so an approved command cannot change your files. The network is not blocked: read the command before approving, especially anything with `curl` or `wget`.
 5. It switches itself off (the chat stays read-only) if `CHAT_SHELL` is not `1`, the user is not an admin or superadmin, `bwrap` is missing, or the monitor does not run as root. Viewers never get it.
-6. For an admin who is not a superadmin, the folders in `SCAN_DIR` they may not see (`hiddenKeywords`) and the `CHAT_EXTRA_DIRS` folders are covered by empty mounts inside `bwrap`, so an approved command sees them as empty. Anything else that `claude-ro` can read (for example other folders outside `SCAN_DIR`) is still readable by an approved command, so only give this to admins you trust.
+6. For an admin who is not a superadmin, `SCAN_DIR` is replaced by an empty mount inside `bwrap` and only the project folders they may see (`hiddenKeywords`) are bound back, read-only; the `CHAT_EXTRA_DIRS` folders are empty too. An approved command therefore sees nothing else under `SCAN_DIR`. Anything else that `claude-ro` can read outside `SCAN_DIR` (for example `/home`) is still readable by an approved command, so only give this to admins you trust. A command or tinker code that contains a hidden keyword is denied without asking.
 
 ## Tinker with approval (optional, admins and superadmins)
 

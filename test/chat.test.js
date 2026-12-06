@@ -147,6 +147,11 @@ process.stdin.on('data', (d) => (msg += d)).on('end', () => {
       if (++i === 8) { clearInterval(iv); line({ type: 'assistant', message: { content: [{ type: 'text', text: 'finished' }] } }); line({ type: 'result', session_id: 'S', is_error: false }); }
     }, 150);
   }
+  else if (msg === 'leak') {
+    line({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Grep', input: { pattern: 'x', path: 'secret-app/a.log' } }] } });
+    line({ type: 'assistant', message: { content: [{ type: 'text', text: 'found it in the Secret project' }] } });
+    line({ type: 'result', session_id: 'S', is_error: false });
+  }
   else if (msg === 'sleep') { require('fs').writeFileSync('pid', String(process.pid)); setTimeout(() => {}, 20000); }
 });
 `, { mode: 0o755 });
@@ -662,7 +667,7 @@ test('admin tinker is limited to projects the admin may see', () => withTinker(a
   assert.strictEqual(result(ok).body.ok, true);
 }));
 
-test('shell for a non-superadmin hides the projects and extra folders they may not see', () => withShell(async () => {
+test('shell for a non-superadmin only sees the projects they may see, plus empty extra folders', () => withShell(async () => {
   const seen = path.join(tmp, 'mask-args.json');
   const spy = path.join(tmp, 'mask-bwrap.js');
   fs.writeFileSync(spy, `#!/usr/bin/env node
@@ -674,20 +679,47 @@ spawn(a[i + 1], a.slice(i + 2), { stdio: 'inherit' }).on('exit', (c) => process.
   process.env.CHAT_BWRAP = spy;
   const extra = fs.mkdtempSync(path.join(os.tmpdir(), 'maskextra-'));
   process.env.CHAT_EXTRA_DIRS = extra;
-  const masked = () => { const a = JSON.parse(fs.readFileSync(seen, 'utf8')); return a.flatMap((x, i) => (x === '--tmpfs' ? [a[i + 1]] : [])); };
+  const args = () => JSON.parse(fs.readFileSync(seen, 'utf8'));
+  const after = (a, flag) => a.flatMap((x, i) => (x === flag ? [a[i + 1]] : []));
   try {
     await run({ superadmin: false, projects: ['laravelA'], user: 'ad3', body: { message: 'ok' } });
-    const m = masked();
-    assert.ok(m.includes(path.join(tmp, 'laravelB')) && m.includes(path.join(tmp, 'plainproj')), m.join(','));
-    assert.ok(!m.includes(path.join(tmp, 'laravelA')));
-    assert.ok(m.includes(extra));
-    const a = JSON.parse(fs.readFileSync(seen, 'utf8'));
-    assert.ok(a.indexOf(path.join(tmp, 'laravelB')) < a.indexOf('--ro-bind', 4), 'masks come before the later binds');
+    const a = args();
+    assert.ok(after(a, '--tmpfs').includes(tmp), 'whole project root is emptied');
+    assert.ok(!after(a, '--tmpfs').includes(path.join(tmp, 'laravelB')));
+    assert.ok(after(a, '--ro-bind').includes(path.join(tmp, 'laravelA')), 'allowed project is bound back');
+    assert.ok(!after(a, '--ro-bind').includes(path.join(tmp, 'laravelB')) && !after(a, '--ro-bind').includes(path.join(tmp, 'plainproj')));
+    assert.ok(after(a, '--tmpfs').includes(extra));
+    assert.ok(a.indexOf(tmp) < a.indexOf(path.join(tmp, 'laravelA')), 'root is emptied before the project is bound back');
     await run({ superadmin: true, projects: ['laravelA', 'laravelB', 'plainproj'], user: 'ad4', body: { message: 'ok' } });
-    const m2 = masked();
-    assert.ok(!m2.includes(path.join(tmp, 'laravelB')) && !m2.includes(extra));
+    const a2 = args();
+    assert.ok(!after(a2, '--tmpfs').includes(tmp) && !after(a2, '--tmpfs').includes(extra));
   } finally { delete process.env.CHAT_EXTRA_DIRS; }
 }));
+
+// ---- hiddenKeywords as a limiter ----
+const hideSecret = (v) => /secret/i.test(typeof v === 'string' ? v : JSON.stringify(v));
+const runHidden = (opts) => { // run() with a `hidden` predicate
+  const orig = chat.handleChat;
+  chat.handleChat = (o) => orig({ ...o, hidden: hideSecret });
+  return run(opts).finally(() => { chat.handleChat = orig; });
+};
+
+test('handleChat rejects a message that names a hidden project, without creating a chat', async () => {
+  const r = await runHidden({ user: 'hid1', body: { message: 'show me project SECRET logs' } });
+  assert.strictEqual(r.status, 404);
+  assert.deepStrictEqual(chats.listChats('hid1'), []);
+});
+
+test('handleChat replaces streamed text and tool labels that mention a hidden project, also in the saved chat', async () => {
+  const r = await runHidden({ user: 'hid2', body: { message: 'ok secret' } });
+  assert.strictEqual(r.status, 404); // the message itself is blocked
+  const ok = await runHidden({ user: 'hid3', body: { message: 'leak' } });
+  const text = ok.events.filter((e) => e.text).map((e) => e.text).join('');
+  assert.ok(!/secret/i.test(text) && text.includes('removed'));
+  assert.ok(ok.events.filter((e) => e.tool).every((e) => !/secret/i.test(e.tool)));
+  const c = chats.getChat('hid3', ok.events.find((e) => e.chatId).chatId);
+  assert.ok(!/secret/i.test(JSON.stringify(c.messages)));
+});
 
 test('viewer cannot answer a confirmation', () => {
   const out = { status: 0 };

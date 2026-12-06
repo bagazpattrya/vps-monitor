@@ -4260,7 +4260,7 @@ const server = http.createServer(async (req, res) => {
       if (!projects.length) return send(res, 400, JSON.stringify({ error: 'project_key tidak dikenal atau belum punya folder ter-link (POST /api/wo/links)' }));
       if (session.superadmin) chatSession = { ...session, superadmin: false }; // superadmin biasanya dapat seluruh SCAN_DIR
     }
-    return chat.handleChat({ req, res, session: chatSession, body, projects, log: logActivity });
+    return chat.handleChat({ req, res, session: chatSession, body, projects, log: logActivity, hidden: (v) => isHidden(session, v) });
   }
   if (p === '/api/me') {
     const { hiddenKeywords: _hk, ...me } = session; // keyword tidak perlu sampai ke browser

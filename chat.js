@@ -177,6 +177,7 @@ function createLimiter({ perHour = 20, now = Date.now } = {}) {
 
 const limiter = createLimiter({ perHour: 20 });
 const MAX_MESSAGE = 4000;
+const REDACTED = '[Part of this answer was removed because it mentions a project you cannot access.]';
 let warnedNonRoot = false;
 
 function reject(res, status, error) {
@@ -211,13 +212,17 @@ function tinkerAvailable(session) {
   return process.env.CHAT_TINKER === '1' && !!(session && session.admin && !session.api) && isRoot();
 }
 
-// Non-superadmins must not see what hiddenKeywords hides: inside bwrap, empty tmpfs mounts cover the project
-// folders they may not see and the extra folders (CHAT_EXTRA_DIRS). Anything else claude-ro can read stays readable.
-function maskDirs({ root, projects, extra }) {
-  const visible = new Set(projects);
-  let hidden = [];
-  try { hidden = fs.readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory() && !visible.has(e.name)).map((e) => path.join(root, e.name)); } catch {}
-  return [...hidden, ...extra.filter((d) => path.isAbsolute(d) && isDir(d))];
+// Non-superadmins must not see what hiddenKeywords hides. Inside bwrap the whole project root (SCAN_DIR) becomes an
+// empty tmpfs and only the project folders they may see are bound back (read-only); the extra folders
+// (CHAT_EXTRA_DIRS) are covered by empty tmpfs mounts. Later bwrap arguments overlay earlier ones, so order matters.
+// Anything else claude-ro can read outside those folders stays readable.
+function bwrapScope({ root, projects, extra }) {
+  const keep = scopeDirs({ superadmin: false, projects, root, extra: [] });
+  return [
+    '--tmpfs', root,
+    ...keep.flatMap((d) => ['--ro-bind', d, d]),
+    ...extra.filter((d) => path.isAbsolute(d) && isDir(d)).flatMap((d) => ['--tmpfs', d]),
+  ];
 }
 
 const APPROVAL_WAIT_MS = () => parseInt(process.env.CHAT_APPROVAL_MS, 10) || 300_000;
@@ -251,6 +256,7 @@ function ensureApprovalServer() {
 
 function askUser(run, tool, input) {
   if (tool !== 'Bash' || !input || typeof input.command !== 'string') return Promise.resolve({ behavior: 'deny', message: 'Only shell commands can be approved' });
+  if (run.hidden && run.hidden(input.command)) return Promise.resolve({ behavior: 'deny', message: 'That command refers to a project the user cannot access' });
   return new Promise((resolve) => {
     const id = crypto.randomBytes(8).toString('hex');
     const done = (allow, message) => {
@@ -312,6 +318,7 @@ async function tinker(run, input) {
   const dir = path.join(process.env.SCAN_DIR || '/var/www', project);
   if (!isDir(dir) || !fs.existsSync(path.join(dir, 'artisan'))) return fail('Project not found, or it is not a Laravel project');
   if (typeof code !== 'string' || !code.trim() || code.length > TINKER_MAX_CODE) return fail('Code must be 1-' + TINKER_MAX_CODE + ' characters');
+  if (run.hidden && run.hidden(code)) return fail('That code refers to a project the user cannot access');
   const mode = await new Promise((resolve) => {
     const id = crypto.randomBytes(8).toString('hex');
     const done = (allow, _message, m) => { clearTimeout(timer); run.pending.delete(id); resolve(allow ? (m === 'keep' ? 'keep' : 'rollback') : ''); };
@@ -343,10 +350,11 @@ function handleConfirm({ res, session, body }) {
 
 // body: parsed JSON { message, sessionId? }. projects: names this user may see (already filtered).
 // Resolves when the stream is finished or the client left.
-async function handleChat({ req, res, session, body, projects, log }) {
+async function handleChat({ req, res, session, body, projects, log, hidden = () => false }) {
   if (!session || !session.admin) return reject(res, 403, 'Admin required');
   const message = body && body.message;
   if (typeof message !== 'string' || !message.trim() || message.length > MAX_MESSAGE) return reject(res, 400, 'Message must be 1-' + MAX_MESSAGE + ' characters');
+  if (hidden(message)) return reject(res, 404, 'Project not found'); // names a project this user may not see
   let imgs;
   try { imgs = chats.decodeImages(body.images); } catch (e) { return reject(res, 400, e.message); }
   let chat = null;
@@ -387,7 +395,7 @@ async function handleChat({ req, res, session, body, projects, log }) {
     const claudeBin = process.env.CLAUDE_BIN || 'claude';
     // Shell mode: the whole claude process sees a read-only filesystem (private /tmp, writable home only).
     const [cmd, cmdArgs] = shell
-      ? [bwrapPath(), ['--ro-bind', '/', '/', ...(session.superadmin ? [] : maskDirs({ root, projects, extra: extraDirs() }).flatMap((d) => ['--tmpfs', d])), '--dev', '/dev', '--proc', '/proc', '--tmpfs', '/tmp', '--ro-bind', cwd, cwd, '--bind', env.HOME, env.HOME, '--unshare-pid', '--die-with-parent', '--', claudeBin, ...args]]
+      ? [bwrapPath(), ['--ro-bind', '/', '/', ...(session.superadmin ? [] : bwrapScope({ root, projects, extra: extraDirs() })), '--dev', '/dev', '--proc', '/proc', '--tmpfs', '/tmp', '--ro-bind', cwd, cwd, '--bind', env.HOME, env.HOME, '--unshare-pid', '--die-with-parent', '--', claudeBin, ...args]]
       : [claudeBin, args];
     child = spawn(cmd, cmdArgs, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], ...chatIds(user) });
   } catch (e) {
@@ -408,7 +416,7 @@ async function handleChat({ req, res, session, body, projects, log }) {
     let resultError = '';
     let usage = null;
     const emit = (o) => { if (!settled) res.write('data: ' + JSON.stringify(o) + '\n\n'); };
-    const run = mcp ? { user: session.user, projects: new Set(projects), emit, pending: new Map(), busy: 0, log: (action, target, detail) => log(session.user, action, target, detail) } : null;
+    const run = mcp ? { user: session.user, hidden, projects: new Set(projects), emit, pending: new Map(), busy: 0, log: (action, target, detail) => log(session.user, action, target, detail) } : null;
     if (run) runs.set(token, run);
     // Always called when the chat ends: stops timers, denies anything still waiting, forgets the token.
     const cleanup = () => {
@@ -439,13 +447,16 @@ async function handleChat({ req, res, session, body, projects, log }) {
     const handleLine = (line) => {
       const ev = parseStreamLine(line);
       if (!ev) return;
-      if (ev.tool) emit({ tool: ev.tool });
-      if (ev.text) { parts.push(ev.text); emit({ text: ev.text }); }
+      if (ev.tool) emit({ tool: hidden(ev.tool) ? 'tool (hidden)' : ev.tool });
+      if (ev.text) {
+        const text = hidden(ev.text) ? REDACTED : ev.text; // never stream, or save, text that names a hidden project
+        parts.push(text); emit({ text });
+      }
       if (ev.sessionId) { newSession = ev.sessionId; emit({ sessionId: ev.sessionId }); }
       if (ev.limits) recordLimits(ev.limits);
       if (ev.usage) usage = ev.usage;
       if (ev.done) gotResult = true;
-      if (ev.error) resultError = ev.error;
+      if (ev.error) resultError = hidden(ev.error) ? 'Claude returned an error' : ev.error;
     };
     // Run timeout; it does not fire while the user is being asked to confirm something or tinker is running.
     // Idle timeout (CHAT_TIMEOUT_MS) resets on every Claude output, so a long run that keeps working is not killed;
@@ -484,5 +495,5 @@ async function handleChat({ req, res, session, body, projects, log }) {
   });
 }
 
-module.exports = { usageSummary, handleChat, handleConfirm, shellAvailable, tinkerAvailable, chatModels, addUploads, scopeDirs, buildClaudeArgs, parseStreamLine, buildSandbox, createLimiter };
+module.exports = { usageSummary, handleChat, handleConfirm, shellAvailable, tinkerAvailable, chatModels, addUploads, scopeDirs, bwrapScope, buildClaudeArgs, parseStreamLine, buildSandbox, createLimiter };
 module.exports._test = { setIsRoot: (fn) => { isRoot = fn; } };
