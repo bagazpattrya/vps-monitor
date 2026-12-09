@@ -872,9 +872,10 @@ function updateCronSchedule(user, oldSchedule, newSchedule, cmd, source) {
     const lines = current.split('\n');
     let replaced = false;
     const cleanCmd = (cmd || '').trim();
+    if (!cleanCmd) return resolve({ ok: false, error: 'Command is required' });
     const newLines = lines.map((l) => {
       const trimmed = l.trim();
-      if (!replaced && !trimmed.startsWith('#') && trimmed.includes(cleanCmd)) {
+      if (!replaced && !trimmed.startsWith('#') && trimmed.endsWith(cleanCmd) && (trimmed.length === cleanCmd.length || /\s/.test(trimmed[trimmed.length - cleanCmd.length - 1]))) {
         replaced = true;
         return `${cleanSched} ${cleanCmd}`;
       }
@@ -2118,14 +2119,14 @@ setInterval(sample, SAMPLE_INTERVAL_MS);
 sampleProcesses();
 setInterval(sampleProcesses, PROC_INTERVAL_MS);
 setInterval(() => {
-  try { fs.writeFileSync(HISTORY_FILE, JSON.stringify(history.slice(-MAX_POINTS))); } catch {}
+  try { fs.writeFileSync(HISTORY_FILE + '.tmp', JSON.stringify(history.slice(-MAX_POINTS))); fs.renameSync(HISTORY_FILE + '.tmp', HISTORY_FILE); } catch {}
 }, 60_000);
 
 // ---- http ----
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml' };
 
 function send(res, code, body, type = 'application/json') {
-  res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store' });
+  res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'SAMEORIGIN', 'Referrer-Policy': 'same-origin' });
   res.end(body);
 }
 
@@ -2167,7 +2168,7 @@ function serveFile(req, res, file) {
     staticCache.set(fp, hit);
   }
 
-  const headers = { 'Content-Type': type, 'Cache-Control': 'no-cache', ETag: etag };
+  const headers = { 'Content-Type': type, 'Cache-Control': 'no-cache', ETag: etag, 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'SAMEORIGIN', 'Referrer-Policy': 'same-origin' };
   let body = hit.raw;
   if (hit.gz && /\bgzip\b/.test(req.headers['accept-encoding'] || '')) {
     headers['Content-Encoding'] = 'gzip';

@@ -167,12 +167,14 @@ function cookieHeader(req, value, maxAgeSec) {
 }
 
 // ---- App Users (Virtual web panel users, independent of OS Linux accounts) ----
+let usersCache = { mtime: -1, data: [] };
 function loadAppUsers() {
   try {
-    if (!fs.existsSync(USERS_FILE)) return [];
-    const raw = fs.readFileSync(USERS_FILE, 'utf8');
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    const mtime = fs.statSync(USERS_FILE).mtimeMs;
+    if (mtime === usersCache.mtime) return usersCache.data;
+    const parsed = JSON.parse(fs.readFileSync(USERS_FILE, 'utf8'));
+    usersCache = { mtime, data: Array.isArray(parsed) ? parsed : [] };
+    return usersCache.data;
   } catch {
     return [];
   }
@@ -181,7 +183,11 @@ function loadAppUsers() {
 function saveAppUsers(users) {
   const dir = path.dirname(USERS_FILE);
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(USERS_FILE, JSON.stringify(users, null, 2), { mode: 0o600 });
+  // Tulis atomik (tmp + rename) supaya crash tidak menyisakan users.json rusak.
+  const tmp = USERS_FILE + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(users, null, 2), { mode: 0o600 });
+  fs.renameSync(tmp, USERS_FILE);
+  usersCache.mtime = -1;
 }
 
 // Role efektif sebuah user app. Data lama hanya punya boolean `admin`:
@@ -365,9 +371,9 @@ async function login(req, name, password) {
   const appUsers = loadAppUsers();
   const appUser = appUsers.find((u) => u.username.toLowerCase() === name.toLowerCase());
   if (appUser) {
-    if (appUser.disabled) return { ok: false, status: 403, error: 'Account is disabled' };
     const valid = await verifyPassword(password, appUser.salt, appUser.hash);
     if (!valid) return bad();
+    if (appUser.disabled) return { ok: false, status: 403, error: 'Account is disabled' };
 
     fails.delete(key);
     const token = crypto.randomBytes(32).toString('hex');
