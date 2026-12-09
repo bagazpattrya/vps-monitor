@@ -1726,10 +1726,16 @@ async function runTerminalCommand(rel, command) {
   return { ok: r.ok, output: r.output || r.error || '', error: r.ok ? undefined : r.error };
 }
 
+// Tolak symlink di jalur yang dibaca/ditulis root (cegah .env -> /etc/sudoers dst).
+function hasSymlink(base, rels) {
+  return rels.some((r) => { try { return fs.lstatSync(path.join(base, r)).isSymbolicLink(); } catch { return false; } });
+}
+
 function readProjectEnv(rel) {
   const pr = resolveGitProject(rel);
   if (pr.error) return { ok: false, error: pr.error };
   const f = path.join(pr.full, '.env');
+  if (hasSymlink(pr.full, ['.env'])) return { ok: false, error: '.env adalah symlink — ditolak' };
   try { return { ok: true, content: fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '', exists: fs.existsSync(f) }; }
   catch (e) { return { ok: false, error: e.message }; }
 }
@@ -1740,6 +1746,7 @@ async function saveProjectEnv(rel, content) {
   if (pr.error) return { ok: false, error: pr.error };
   if (typeof content !== 'string' || content.length > 256 * 1024) return { ok: false, error: 'Konten .env tidak valid / terlalu besar' };
   const f = path.join(pr.full, '.env');
+  if (hasSymlink(pr.full, ['.env', '.env.bak'])) return { ok: false, error: '.env/.env.bak adalah symlink — ditolak' };
   let output = '';
   try {
     const existed = fs.existsSync(f);
@@ -1832,6 +1839,8 @@ async function syncProjectStorage(pr, sp) {
   const src = path.join(sp.full, 'storage', 'app', 'public');
   const dst = path.join(pr.full, 'storage', 'app', 'public');
   if (!fs.existsSync(src) || !fs.statSync(src).isDirectory()) return { ok: true, output: 'Storage source tidak ada — dilewati' };
+  const chain = ['storage', 'storage/app', 'storage/app/public'];
+  if (hasSymlink(pr.full, chain) || hasSymlink(sp.full, chain)) return { ok: false, error: 'storage berupa symlink — ditolak' };
   await runCmd(`mkdir -p ${shq(dst)}`);
   let r = await runCmd(`find ${shq(dst)} -mindepth 1 -depth ! -name .gitignore -delete 2>&1`, { timeout: 120000 });
   if (!r.ok) return { ok: false, error: 'Clean storage target gagal\n' + r.output };
@@ -2894,9 +2903,9 @@ async function runDeployJob(job, p) {
         if (!fs.existsSync(p.sqlPath)) throw new Error(`File SQL tidak ada: ${p.sqlPath}`);
         const isGz = p.sqlPath.endsWith('.gz');
         const imp = isGz
-          ? `zcat ${shq(p.sqlPath)} | MYSQL_PWD=${shq(p.dbPass)} mysql -u ${shq(p.dbUser)} ${shq(p.dbName)}`
-          : `MYSQL_PWD=${shq(p.dbPass)} mysql -u ${shq(p.dbUser)} ${shq(p.dbName)} < ${shq(p.sqlPath)}`;
-        r = await runCmd(imp, { timeout: 600000 });
+          ? `zcat ${shq(p.sqlPath)} | mysql -u ${shq(p.dbUser)} ${shq(p.dbName)}`
+          : `mysql -u ${shq(p.dbUser)} ${shq(p.dbName)} < ${shq(p.sqlPath)}`;
+        r = await runCmd(imp, { timeout: 600000, env: { MYSQL_PWD: String(p.dbPass || '') } }); // password lewat env, bukan command line
         if (!r.ok) throw new Error('import SQL gagal (cek kredensial DB / file corrupt)\n' + r.output.slice(-3000));
         jobStep(job, 'import sql', 'ok', `import ${p.sqlPath} OK`);
       } else {
@@ -2933,9 +2942,9 @@ async function runDeployJob(job, p) {
       if (!fs.existsSync(p.sqlPath)) throw new Error(`File SQL tidak ada: ${p.sqlPath}`);
       const isGz = p.sqlPath.endsWith('.gz');
       const imp = isGz
-        ? `zcat ${shq(p.sqlPath)} | MYSQL_PWD=${shq(p.dbPass)} mysql -u ${shq(p.dbUser)} ${shq(p.dbName)}`
-        : `MYSQL_PWD=${shq(p.dbPass)} mysql -u ${shq(p.dbUser)} ${shq(p.dbName)} < ${shq(p.sqlPath)}`;
-      r = await runCmd(imp, { timeout: 600000 });
+        ? `zcat ${shq(p.sqlPath)} | mysql -u ${shq(p.dbUser)} ${shq(p.dbName)}`
+        : `mysql -u ${shq(p.dbUser)} ${shq(p.dbName)} < ${shq(p.sqlPath)}`;
+      r = await runCmd(imp, { timeout: 600000, env: { MYSQL_PWD: String(p.dbPass || '') } }); // password lewat env, bukan command line
       if (!r.ok) throw new Error('import SQL gagal (cek kredensial DB / file corrupt)\n' + r.output.slice(-3000));
       jobStep(job, 'import sql', 'ok', `import ${p.sqlPath} OK (kredensial DB terverifikasi)`);
     }
@@ -3197,10 +3206,10 @@ async function runTransferJob(job, t) {
     const sshBase = `ssh -p ${port} -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10`;
     const rsyncInner = `rsync -avz --progress -e ${shq(sshBase)} ${shq(t.user + '@' + t.host + ':' + src + '/')} ${shq(dest)} >> ${shq(job.transfer.logFile)} 2>&1; echo "RSYNC_EXIT:$?" >> ${shq(job.transfer.logFile)}`;
     const launch = t.authType === 'password'
-      ? `env SSHPASS=${shq(t.password)} screen -S ${shq(name)} -dm bash -c ${shq(`export SSHPASS; sshpass -e ${rsyncInner}`)}`
+      ? `screen -S ${shq(name)} -dm bash -c ${shq(`export SSHPASS; sshpass -e ${rsyncInner}`)}`
       : `screen -S ${shq(name)} -dm bash -c ${shq(rsyncInner)}`;
     try { fs.writeFileSync(job.transfer.logFile, `transfer ${name} dimulai ${new Date().toISOString()}\n`); } catch {}
-    r = await runCmd(`echo "" >> ${shq(job.transfer.logFile)} 2>/dev/null; ${launch} 2>&1`, { timeout: 15000 });
+    r = await runCmd(`echo "" >> ${shq(job.transfer.logFile)} 2>/dev/null; ${launch} 2>&1`, { timeout: 15000, env: t.authType === 'password' ? { SSHPASS: String(t.password || '') } : {} });
     await new Promise((s) => setTimeout(s, 1500));
     r = await runCmd(`screen -ls 2>&1 | grep ${shq(name)} || true`, { timeout: 10000 });
     if (!r.output.includes(name)) {
@@ -4181,7 +4190,15 @@ function extSession(req, p) {
   };
 }
 
-const server = http.createServer(async (req, res) => {
+const server = http.createServer((req, res) => {
+  handleRequest(req, res).catch((e) => {
+    console.error('request error', req.method, req.url, e && e.stack || e);
+    if (!res.headersSent) { try { send(res, 500, JSON.stringify({ error: 'Internal error' })); } catch {} } else { try { res.end(); } catch {} }
+  });
+});
+process.on('unhandledRejection', (e) => console.error('unhandledRejection', e && e.stack || e));
+
+async function handleRequest(req, res) {
 
 
   const url = new URL(req.url, `http://${req.headers.host}`);
@@ -4220,6 +4237,17 @@ const server = http.createServer(async (req, res) => {
     if (p.startsWith('/api/')) return send(res, 401, JSON.stringify({ error: 'Unauthorized' }));
     res.writeHead(302, { Location: '/login' });
     return res.end();
+  }
+
+  // CSRF: request /api/ dari cookie session harus same-origin (subdomain lain = same-site, ditolak).
+  if (p.startsWith('/api/') && !session.api) {
+    const sf = req.headers['sec-fetch-site'];
+    if (sf && sf !== 'same-origin' && sf !== 'none') return send(res, 403, JSON.stringify({ error: 'Cross-site request ditolak' }));
+    // Request ber-body wajib application/json (form/text-plain lintas situs tidak bisa memalsukannya tanpa preflight).
+    const hasBody = req.headers['transfer-encoding'] || Number(req.headers['content-length'] || 0) > 0;
+    if (req.method !== 'GET' && req.method !== 'HEAD' && hasBody && !/^application\/json\s*(;|$)/i.test(req.headers['content-type'] || '')) {
+      return send(res, 415, JSON.stringify({ error: 'Content-Type harus application/json' }));
+    }
   }
 
   const needSuper = () => send(res, 403, JSON.stringify({ error: 'Superadmin required' }));
@@ -4359,7 +4387,7 @@ const server = http.createServer(async (req, res) => {
     return send(res, 200, JSON.stringify(traffic.collect(url.searchParams.get('force') === '1')));
   }
   if (p === '/api/storage') {
-    const force = url.searchParams.get('force') === '1';
+    const force = url.searchParams.get('force') === '1' && session.admin; // du berat: hanya admin
     const s = getStorageBreakdown(force);
     if (!hiddenKeywordsFor(session).length) return send(res, 200, JSON.stringify(s));
     return send(res, 200, JSON.stringify({
@@ -4369,6 +4397,7 @@ const server = http.createServer(async (req, res) => {
     }));
   }
   if (p === '/api/workers') {
+    if (!session.admin) return send(res, 403, JSON.stringify({ error: 'Admin required' }));
     const [sup, crn] = await Promise.all([getSupervisorStatus(), Promise.resolve(getCronJobs())]);
     if (!hiddenKeywordsFor(session).length) {
       return send(res, 200, JSON.stringify({ time: Date.now(), supervisor: sup, cron: crn, laravelLogs: laravelLogPaths() }));
@@ -4782,6 +4811,7 @@ const server = http.createServer(async (req, res) => {
     return send(res, 200, JSON.stringify({ ok: true }));
   }
   if (p === '/api/git/projects') {
+    if (!session.admin) return send(res, 403, JSON.stringify({ error: 'Admin required' }));
     const repos = getGitProjects().filter((x) => !isHidden(session, [x.name, x.relPath]));
     const cats = loadGitCategories();
     const safe = repos.map(({ path: _p, ...rest }) => ({ ...rest, category: cats[rest.relPath] || (rest.isDev ? 'dev' : ''), categoryAuto: !cats[rest.relPath], remote: projects.remoteInfo(rest.remote).remote })); // hide absolute path; remote dinormalisasi (tanpa kredensial, ssh/https github jadi satu)
@@ -5193,7 +5223,7 @@ const server = http.createServer(async (req, res) => {
   let file = p === '/' ? '/index.html' : p === '/errors' ? '/errors.html' : p === '/chat' ? '/chat.html' : p === '/console' ? '/console.html' : p === '/orders' ? '/orders.html' : p;
   file = path.normalize(file).replace(/^(\.\.[\/\\])+/, '');
   serveFile(req, res, file);
-});
+}
 
 server.on('upgrade', (req, socket, head) => {
   const { pathname } = new URL(req.url, 'http://localhost');

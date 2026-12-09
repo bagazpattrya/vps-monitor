@@ -1206,7 +1206,7 @@ async function storage(force = false) {
         const ratio = (pr.bytes / maxProjBytes) * 100;
         return `<div>
           <div style="display:flex;justify-content:space-between;align-items:baseline;font-size:12px;margin-bottom:3px">
-            <span style="font-weight:500;color:var(--tx);overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${pr.relPath}">${pr.name}</span>
+            <span style="font-weight:500;color:var(--tx);overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escHtml(pr.relPath)}">${escHtml(pr.name)}</span>
             <span style="color:var(--mut);font-size:11px">
               ${pr.logsBytes > 2 * 1024 * 1024 ? `<span style="color:var(--warn);font-weight:500">logs ${fmtBytes(pr.logsBytes)}</span> · ` : ''}
               <strong style="color:var(--tx)">${fmtBytes(pr.bytes)}</strong>
@@ -1225,7 +1225,7 @@ async function storage(force = false) {
         const isBig = l.bytes > 10 * 1024 * 1024;
         return `<div>
           <div style="display:flex;justify-content:space-between;align-items:baseline;font-size:12px;margin-bottom:3px">
-            <span style="font-family:var(--font-mono);font-size:11px;color:var(--tx);overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${l.path}">${l.path}</span>
+            <span style="font-family:var(--font-mono);font-size:11px;color:var(--tx);overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escHtml(l.path)}">${escHtml(l.path)}</span>
             <span style="color:${isBig ? 'var(--bad)' : 'var(--warn)'};font-weight:600;font-size:11px;margin-left:8px;flex-shrink:0">${fmtBytes(l.bytes)}</span>
           </div>
           <div class="mini-bar" style="width:100%;height:3px"><i style="width:${Math.min(100, (l.bytes / (20 * 1024 * 1024)) * 100)}%;background:${isBig ? 'var(--bad)' : 'var(--warn)'}"></i></div>
@@ -1512,30 +1512,30 @@ function renderGitProjects() {
         <div class="git-group-items">
           ${items.map(r => `
             <div class="git-item" id="item-${r.relPath.replace(/[^a-zA-Z0-9_-]/g, '_')}">
-              <input type="checkbox" class="git-check repo-check" data-rel="${r.relPath}" />
+              <input type="checkbox" class="git-check repo-check" data-rel="${escHtml(r.relPath)}" />
               <div class="git-info">
-                <div class="git-name" title="${r.name}">${r.name}</div>
+                <div class="git-name" title="${escHtml(r.name)}">${escHtml(r.name)}</div>
                 <div class="git-tags">
                   ${projTypePill(r)}
-                  <span class="pill ok">${r.branch}</span>
+                  <span class="pill ok">${escHtml(r.branch)}</span>
                   ${r.category ? `<span class="pill">${escHtml(r.category.toUpperCase())}</span>` : ''}
                   ${r.dirty ? '<span class="pill down">modified</span>' : ''}
                 </div>
-                <div class="git-meta"><code>${r.hash}</code> · ${r.time} · ${r.message.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</div>
+                <div class="git-meta"><code>${escHtml(r.hash)}</code> · ${escHtml(r.time)} · ${escHtml(r.message)}</div>
                 <div class="git-last-pull">Last Update: <strong>${fmtDateTime(r.lastPull)}</strong></div>
               </div>
               <div class="pull-split">
-                <button class="btn-pull" data-rel="${r.relPath}" title="git pull + migrate + optimize:clear">↻ Update</button>
-                <button class="btn-pull-more" data-rel="${r.relPath}" title="More actions">▾</button>
+                <button class="btn-pull" data-rel="${escHtml(r.relPath)}" title="git pull + migrate + optimize:clear">↻ Update</button>
+                <button class="btn-pull-more" data-rel="${escHtml(r.relPath)}" title="More actions">▾</button>
                 <div class="pull-menu">
-                  ${r.isDev ? `<button class="act-dbsync" data-rel="${r.relPath}">Sync DB dari Project Lain…</button>` : ''}
-                  <button class="act-seed" data-rel="${r.relPath}">Run Seeder…</button>
-                  <button class="act-env" data-rel="${r.relPath}">Edit .env…</button>
-                  <button class="act-composer" data-rel="${r.relPath}">Composer Update</button>
-                  <button class="act-rename" data-mode="dir" data-rel="${r.relPath}">Rename Folder…</button>
-                  <button class="act-rename" data-mode="db" data-rel="${r.relPath}">Rename Database…</button>
-                  <button class="act-cat" data-rel="${r.relPath}" data-cat="${escHtml(r.categoryAuto ? '' : r.category)}">Ubah Kategori…</button>
-                  <button class="act-term" data-rel="${r.relPath}">Terminal…</button>
+                  ${r.isDev ? `<button class="act-dbsync" data-rel="${escHtml(r.relPath)}">Sync DB dari Project Lain…</button>` : ''}
+                  <button class="act-seed" data-rel="${escHtml(r.relPath)}">Run Seeder…</button>
+                  <button class="act-env" data-rel="${escHtml(r.relPath)}">Edit .env…</button>
+                  <button class="act-composer" data-rel="${escHtml(r.relPath)}">Composer Update</button>
+                  <button class="act-rename" data-mode="dir" data-rel="${escHtml(r.relPath)}">Rename Folder…</button>
+                  <button class="act-rename" data-mode="db" data-rel="${escHtml(r.relPath)}">Rename Database…</button>
+                  <button class="act-cat" data-rel="${escHtml(r.relPath)}" data-cat="${escHtml(r.categoryAuto ? '' : r.category)}">Ubah Kategori…</button>
+                  <button class="act-term" data-rel="${escHtml(r.relPath)}">Terminal…</button>
                 </div>
               </div>
             </div>
