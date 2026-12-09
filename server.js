@@ -1914,7 +1914,9 @@ function pullGitProject(targetPath) {
       : `git -C "${targetPath}" pull`;
     ensureFilemodeFalse(targetPath);
     let selfRestart = false;
-    const runFix = (out) => {
+    // Async supaya npm/artisan yang lama tidak membekukan event loop (user lain, stream chat, long-poll worker).
+    const sh = (cmd, timeout, cwd) => new Promise((r) => exec(cmd, { timeout, cwd, maxBuffer: 8 * 1024 * 1024 }, (e, so, se) => r({ ok: !e, out: (so || '') + (se || '') })));
+    const runFix = async (out) => {
       let combined = out;
       try {
         const isLaravel = fs.existsSync(path.join(targetPath, 'artisan'));
@@ -1924,17 +1926,13 @@ function pullGitProject(targetPath) {
         // Node.js post-update tasks: npm install + build + pm2 restart
         if (isNode) {
           const dirName = path.basename(targetPath);
-          try {
-            const npmOut = execSync(`cd "${targetPath}" && sudo -H -u "#${uid}" npm install --omit=dev 2>&1`, { timeout: 120_000 }).toString();
-            combined += '\n--- npm install --omit=dev ---\n' + npmOut;
-          } catch (nErr) {
-            combined += '\n--- npm install [FAILED] ---\n' + (nErr.stdout || nErr.message);
-          }
+          const n = await sh(`cd "${targetPath}" && sudo -H -u "#${uid}" npm install --omit=dev 2>&1`, 120_000);
+          combined += n.ok ? '\n--- npm install --omit=dev ---\n' + n.out : '\n--- npm install [FAILED] ---\n' + n.out;
           try {
             const pkg = JSON.parse(fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8'));
             if (pkg.scripts && pkg.scripts.build) {
-              const bOut = execSync(`cd "${targetPath}" && sudo -H -u "#${uid}" npm run build 2>&1`, { timeout: 120_000 }).toString();
-              combined += '\n--- npm run build ---\n' + bOut;
+              const b = await sh(`cd "${targetPath}" && sudo -H -u "#${uid}" npm run build 2>&1`, 120_000);
+              combined += '\n--- npm run build ---\n' + b.out;
             }
           } catch {}
           if (path.resolve(targetPath) === path.resolve(__dirname)) {
@@ -1943,12 +1941,8 @@ function pullGitProject(targetPath) {
             selfRestart = true;
             combined += '\n--- pm2 restart (dijadwalkan setelah response, panel reconnect otomatis) ---\n';
           } else {
-            try {
-              const pmOut = execSync(`sudo -H -u "#${uid}" pm2 restart "${dirName}" 2>&1 || pm2 restart "${dirName}" 2>&1`, { timeout: 30_000 }).toString();
-              combined += `\n--- pm2 restart ${dirName} ---\n` + pmOut;
-            } catch (pErr) {
-              combined += `\n--- pm2 restart ${dirName} [FAILED] ---\n` + (pErr.stdout || pErr.message);
-            }
+            const pm = await sh(`sudo -H -u "#${uid}" pm2 restart "${dirName}" 2>&1 || pm2 restart "${dirName}" 2>&1`, 30_000);
+            combined += `\n--- pm2 restart ${dirName}${pm.ok ? '' : ' [FAILED]'} ---\n` + pm.out;
           }
         }
 
@@ -1958,12 +1952,8 @@ function pullGitProject(targetPath) {
             ? `sudo -H -u "#${uid}" php "${path.join(targetPath, 'artisan')}" ${cmd}`
             : `php "${path.join(targetPath, 'artisan')}" ${cmd}`;
           
-          try {
-            const migOut = execSync(`${artisanCmd('migrate --force')} 2>&1`, { timeout: 45_000, cwd: targetPath }).toString();
-            combined += '\n--- php artisan migrate --force ---\n' + migOut;
-          } catch (mErr) {
-            combined += '\n--- php artisan migrate --force [FAILED] ---\n' + (mErr.stdout || mErr.message);
-          }
+          const mig = await sh(`${artisanCmd('migrate --force')} 2>&1`, 45_000, targetPath);
+          combined += `\n--- php artisan migrate --force${mig.ok ? '' : ' [FAILED]'} ---\n` + mig.out;
 
           // Auto-detect Spatie permission seeders (tanpa perlu rename file di project)
           try {
@@ -1974,39 +1964,28 @@ function pullGitProject(targetPath) {
               const matches = files.filter((f) => /^(roles?|permissions?|roles?.*permissions?|permissions?.*roles?|(system)?settings?)seeder\.php$/i.test(f));
               for (const seederFile of matches) {
                 const className = path.basename(seederFile, '.php');
-                try {
-                  const sOut = execSync(`${artisanCmd(`db:seed --class=${className} --force`)} 2>&1`, { timeout: 45_000, cwd: targetPath }).toString();
-                  combined += `\n--- php artisan db:seed --class=${className} --force ---\n` + sOut;
-                } catch (sErr) {
-                  combined += `\n--- php artisan db:seed --class=${className} [FAILED] ---\n` + (sErr.stdout || sErr.message);
-                }
+                const sd = await sh(`${artisanCmd(`db:seed --class=${className} --force`)} 2>&1`, 45_000, targetPath);
+                combined += `\n--- php artisan db:seed --class=${className}${sd.ok ? ' --force' : ' [FAILED]'} ---\n` + sd.out;
               }
             }
           } catch {}
 
           // Spatie permission cache reset
-          try {
-            const pReset = execSync(`${artisanCmd('permission:cache-reset')} 2>&1`, { timeout: 20_000, cwd: targetPath }).toString();
-            if (pReset && !/there are no commands/i.test(pReset)) {
-              combined += '\n--- php artisan permission:cache-reset ---\n' + pReset;
-            }
-          } catch {}
-
-          try {
-            const optOut = execSync(`${artisanCmd('optimize:clear')} 2>&1`, { timeout: 30_000, cwd: targetPath }).toString();
-            combined += '\n--- php artisan optimize:clear ---\n' + optOut;
-          } catch (oErr) {
-            combined += '\n--- php artisan optimize:clear [FAILED] ---\n' + (oErr.stdout || oErr.message);
+          const pr = await sh(`${artisanCmd('permission:cache-reset')} 2>&1`, 20_000, targetPath);
+          if (pr.ok && pr.out && !/there are no commands/i.test(pr.out)) {
+            combined += '\n--- php artisan permission:cache-reset ---\n' + pr.out;
           }
+          const opt = await sh(`${artisanCmd('optimize:clear')} 2>&1`, 30_000, targetPath);
+          combined += `\n--- php artisan optimize:clear${opt.ok ? '' : ' [FAILED]'} ---\n` + opt.out;
         }
 
         // Auto-fix permissions agar CRUD dan webserver tidak 500
         if (isLaravel || isWP) {
           let owner = null;
-          try { owner = execSync(`id -nu ${uid} 2>/dev/null`, { timeout: 2000 }).toString().trim(); } catch {}
+          if (uid !== null) { const o = await sh(`id -nu ${uid} 2>/dev/null`, 2000); owner = o.out.trim(); }
           if (owner && uid !== null && fs.existsSync('/var/www/fix-permissions.sh')) {
-            const fixOut = execSync(`bash /var/www/fix-permissions.sh "${targetPath}" --user "${owner}" 2>&1`, { timeout: 30_000 }).toString();
-            combined += '\n--- fix-permissions ---\n' + fixOut;
+            const fx = await sh(`bash /var/www/fix-permissions.sh "${targetPath}" --user "${owner}" 2>&1`, 30_000);
+            combined += '\n--- fix-permissions ---\n' + fx.out;
           }
         }
       } catch (fErr) {
