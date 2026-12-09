@@ -1450,7 +1450,8 @@ function scanGitDirs(baseDir, maxDepth = 6) {
       }
     }
     for (const e of entries) {
-      if (e.isDirectory() && !['node_modules', 'vendor', '.cache', 'storage', 'wp-includes', 'wp-admin'].includes(e.name)) {
+      // Nama folder masuk ke string shell (root): hanya karakter aman.
+      if (e.isDirectory() && /^[A-Za-z0-9._-]+$/.test(e.name) && !['node_modules', 'vendor', '.cache', 'storage', 'wp-includes', 'wp-admin'].includes(e.name)) {
         walk(path.join(dir, e.name), depth + 1);
       }
     }

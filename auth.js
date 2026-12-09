@@ -16,10 +16,9 @@ const LOCK_MS = 15 * 60_000;
 const CHKPWD_CANDIDATES = ['/usr/sbin/unix_chkpwd', '/sbin/unix_chkpwd', '/usr/lib/unix_chkpwd'];
 const USERNAME_RE = /^[a-z_][a-z0-9_.-]{0,31}$/i;
 // Matikan login via akun Linux (unix_chkpwd) bila hanya user aplikasi yang boleh masuk.
-// Set ALLOW_LINUX_LOGIN=0 di env. Default 1 (aman: tidak mengunci siapa pun).
-// PENTING: buat minimal 1 app admin dulu sebelum set 0, kalau tidak tidak ada
-// yang bisa login sama sekali (users.json saat ini mungkin masih kosong).
-const ALLOW_LINUX_LOGIN = String(process.env.ALLOW_LINUX_LOGIN ?? '1') !== '0';
+// Default MATI. Set ALLOW_LINUX_LOGIN=1 di env untuk menyalakan.
+// PENTING: buat minimal 1 app admin dulu, kalau tidak tidak ada yang bisa login.
+const ALLOW_LINUX_LOGIN = String(process.env.ALLOW_LINUX_LOGIN ?? '0') === '1';
 const USERS_FILE = path.join(__dirname, 'data', 'users.json');
 
 const ROLES = ['viewer', 'admin', 'superadmin'];
@@ -54,10 +53,10 @@ function lookupUser(name) {
   let u;
   try { u = readPasswd().find((r) => r.name === name); } catch { return null; }
   if (!u) return null;
-  if (u.uid !== 0 && u.uid < MIN_UID) return null;                 // system accounts
+  if (u.uid < MIN_UID) return null;                                // system + root (uid 0) tidak boleh login
   if (/(nologin|\/false)$/.test(u.shell) || !u.shell) return null; // no interactive shell
   const groups = readGroups();
-  const admin = u.uid === 0 || ADMIN_GROUPS.some((g) => (groups[g] || []).includes(name));
+  const admin = ADMIN_GROUPS.some((g) => (groups[g] || []).includes(name));
   return { name, admin };
 }
 
@@ -95,6 +94,8 @@ function checkPasswordSu(name, password) {
 function checkPassword(name, password) {
   return checkPasswordChkpwd(name, password).then((ok) => {
     if (ok) return true;
+    // su tidak pernah minta password bila dijalankan sebagai root (pam_rootok) => selalu "sukses".
+    if (typeof process.getuid === 'function' && process.getuid() === 0) return false;
     return checkPasswordSu(name, password);
   });
 }
