@@ -116,7 +116,7 @@ process.stdin.on('data', (d) => (msg += d)).on('end', () => {
     line({ type: 'result', session_id: 'S', is_error: false });
   }
   else if (msg === 'shell' || msg === 'shellwrite' || msg === 'badtoken') {
-    const cfg = JSON.parse(process.argv[process.argv.indexOf('--mcp-config') + 1]).mcpServers.vpsmon;
+    const cfg = JSON.parse(require('fs').readFileSync(process.argv[process.argv.indexOf('--mcp-config') + 1], 'utf8')).mcpServers.vpsmon;
     const body = JSON.stringify({ token: msg === 'badtoken' ? 'wrong' : cfg.env.VPSMON_APPROVAL_TOKEN, tool_name: msg === 'shellwrite' ? 'Write' : 'Bash', input: { command: 'tail -n 5 x.log', description: 'last lines' } });
     const u = new URL(cfg.env.VPSMON_APPROVAL_URL);
     const rq = require('http').request({ hostname: u.hostname, port: u.port, path: u.pathname, method: 'POST' }, (rs) => {
@@ -129,7 +129,7 @@ process.stdin.on('data', (d) => (msg += d)).on('end', () => {
   }
   else if (msg.startsWith('tinker:')) {
     const t = JSON.parse(msg.slice(7));
-    const cfg = JSON.parse(process.argv[process.argv.indexOf('--mcp-config') + 1]).mcpServers.vpsmon;
+    const cfg = JSON.parse(require('fs').readFileSync(process.argv[process.argv.indexOf('--mcp-config') + 1], 'utf8')).mcpServers.vpsmon;
     const u = new URL(cfg.env.VPSMON_APPROVAL_URL);
     const body = JSON.stringify({ token: cfg.env.VPSMON_APPROVAL_TOKEN, project: t.project, code: t.repeat ? 'x'.repeat(t.repeat) : t.code });
     const rq = require('http').request({ hostname: u.hostname, port: u.port, path: '/tinker', method: 'POST' }, (rs) => {

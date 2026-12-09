@@ -1399,7 +1399,8 @@ async function resolveErrorEntries(groups, solution, session) {
       result.sent++;
       sentIds.push(...entries.map(errorEntryId));
     } catch (e) {
-      result.failed.push({ source: latest.project + ': ' + latest.message.slice(0, 60), error: 'gagal kirim ke workspace (' + url + '): ' + (e.message || e) + (e.cause ? ' [' + (e.cause.code || e.cause.message || e.cause) + ']' : '') });
+      result.failed.push({ source: latest.project + ': ' + latest.message.slice(0, 60), error: 'gagal kirim ke workspace (cek log server)' });
+      console.error('[errors] kirim ke workspace gagal:', url, e.message || e, e.cause ? (e.cause.code || e.cause.message) : '');
     }
   }
   if (sentIds.length) {
@@ -1547,7 +1548,7 @@ function getGitProjects(force = false) {
     try {
       branch = execSync(gitCmdFor(d, 'rev-parse --abbrev-ref HEAD 2>/dev/null'), { timeout: 2000 }).toString().trim() || 'unknown';
     } catch (e) {
-      return { ...base, branch: 'BROKEN', hash: '—', time: '—', message: 'git repo tidak bisa dibaca (' + String((e && e.message) || e).slice(0, 100) + ')', dirty: false, broken: true };
+      return { ...base, branch: 'BROKEN', hash: '—', time: '—', message: (console.error('[git] repo tidak bisa dibaca:', e && e.message), 'git repo tidak bisa dibaca'), dirty: false, broken: true };
     }
     try {
       const log = execSync(gitCmdFor(d, 'log -1 --format="%h|%cr|%s" 2>/dev/null'), { timeout: 2000 }).toString().trim().split('|');
@@ -1566,7 +1567,7 @@ function getGitProjects(force = false) {
       } catch {}
       return { ...base, branch, hash: log[0] || '—', time: log[1] || '—', message: log[2] || '—', dirty, remote, lastPull };
     } catch (e) {
-      return { ...base, branch, hash: '—', time: '—', message: 'git repo error (' + String((e && e.message) || e).slice(0, 100) + ')', dirty: false, remote: '', lastPull: null, broken: true };
+      return { ...base, branch, hash: '—', time: '—', message: (console.error('[git] repo error:', e && e.message), 'git repo error'), dirty: false, remote: '', lastPull: null, broken: true };
     }
   }).filter(Boolean);
   gitCache = { time: now, projects };
@@ -4736,7 +4737,7 @@ async function handleRequest(req, res) {
       audit(session.user, 'site.config.view', site.file, '');
       return send(res, 200, JSON.stringify({ file: site.id, realPath: real, size: st.size, mtime: st.mtimeMs, content }));
     } catch (e) {
-      return send(res, 500, JSON.stringify({ error: 'Config tidak bisa dibaca: ' + e.message }));
+      return send(res, 500, JSON.stringify({ error: 'Config tidak bisa dibaca' }));
     }
   }
   if (p === '/api/sites/delete' && req.method === 'POST') {

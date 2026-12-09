@@ -377,7 +377,7 @@ async function login(req, name, password) {
   if (appUser) {
     const valid = await verifyPassword(password, appUser.salt, appUser.hash);
     if (!valid) return bad();
-    if (appUser.disabled) return { ok: false, status: 403, error: 'Account is disabled' };
+    if (appUser.disabled) return { ok: false, status: 401, error: 'Invalid username or password' }; // jangan bocorkan status akun
 
     fails.delete(key); fails.delete(ukey);
     const token = crypto.randomBytes(32).toString('hex');

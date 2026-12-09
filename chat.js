@@ -390,6 +390,14 @@ async function handleChat({ req, res, session, body, projects, log, hidden = () 
     if (names.length) prompt += '\n\nAttached images (read them with the Read tool):\n' + names.map((n) => '_uploads/' + n).join('\n');
     const cwd = buildSandbox(process.env.CHAT_SANDBOX_DIR || '/tmp/vpsmon-chat', session.user);
     addUploads(cwd, names.map((name, i) => ({ name, buf: imgs[i].buf })));
+    if (mcpConfig) {
+      // Token per-run jangan lewat argumen proses (terlihat user lokal via ps): taruh di file 0600 milik user claude.
+      const cfgFile = path.join(cwd, 'mcp.json');
+      fs.writeFileSync(cfgFile, mcpConfig, { mode: 0o600 });
+      const ids = chatIds(user);
+      if (ids.uid !== undefined) fs.chownSync(cfgFile, ids.uid, ids.gid);
+      args[args.indexOf('--mcp-config') + 1] = cfgFile;
+    }
     const env = { PATH: process.env.PATH, HOME: process.env.CHAT_HOME || process.env.HOME };
     if (process.env.CLAUDE_CODE_OAUTH_TOKEN) env.CLAUDE_CODE_OAUTH_TOKEN = process.env.CLAUDE_CODE_OAUTH_TOKEN;
     const claudeBin = process.env.CLAUDE_BIN || 'claude';
