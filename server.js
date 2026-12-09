@@ -1338,6 +1338,8 @@ function deleteErrorEntries(ids, session) {
       if (!ranges.length) throw new Error('log line not found (file changed)');
       const st2 = fs.statSync(src.path);
       if (st2.size !== st.size || st2.mtimeMs !== st.mtimeMs) throw new Error('log changed during delete, retry');
+      // Baca ulang tepat sebelum tulis: baris yang masuk sejak pembacaan awal tidak boleh tertimpa.
+      if (fs.readFileSync(src.path, 'utf8') !== text) throw new Error('log changed during delete, retry');
       const lines = text.split(/\r?\n/);
       for (const [start, end] of ranges) lines.splice(start, end - start + 1);
       fs.writeFileSync(src.path, lines.join('\n'));
@@ -3415,6 +3417,23 @@ function getHostedSitesCached(maxAgeMs = 3000) {
 
 // ---- site delete (backup config -> hapus -> nginx -t -> reload; rollback bila nginx -t gagal) ----
 const REMOVED_SITES_DIR = path.join(DATA_DIR, 'removed-sites');
+
+// Rotasi sederhana: buang log job dan backup config yang lebih tua dari 90 hari (sekali saat start).
+function pruneOldArtifacts(maxAgeDays = 90) {
+  const cutoff = Date.now() - maxAgeDays * 86400_000;
+  const sweep = (dir, re) => {
+    let names = [];
+    try { names = fs.readdirSync(dir); } catch { return; }
+    for (const n of names) {
+      if (!re.test(n)) continue;
+      const f = path.join(dir, n);
+      try { const st = fs.lstatSync(f); if (st.isFile() && st.mtimeMs < cutoff) fs.unlinkSync(f); } catch {}
+    }
+  };
+  sweep(DATA_DIR, /^dep-.*\.log$|\.xfer\.log(\.chowned)?$/);
+  sweep(REMOVED_SITES_DIR, /./);
+}
+pruneOldArtifacts();
 const NGINX_AVAILABLE_DIR = process.env.NGINX_AVAILABLE_DIR || '/etc/nginx/sites-available';
 const NGINX_ENABLED_DIR = process.env.NGINX_ENABLED_DIR || '/etc/nginx/sites-enabled';
 
