@@ -257,7 +257,7 @@ async function createAppUser(username, password, role = 'viewer', hiddenKeywords
   if (!/^[a-zA-Z0-9_.-]{3,32}$/.test(name)) {
     return { ok: false, error: 'Username must be 3-32 alphanumeric characters (. _ - allowed)' };
   }
-  if (typeof password !== 'string' || password.length < 6) {
+  if (typeof password !== 'string' || password.length < 12) {
     return { ok: false, error: 'Password must be at least 6 characters long' };
   }
   const users = loadAppUsers();
@@ -316,7 +316,7 @@ async function updateAppUser(username, changes = {}) {
     if (target.disabled) sessionRevokeNeeded = true;
   }
   if (changes.password) {
-    if (typeof changes.password !== 'string' || changes.password.length < 6) {
+    if (typeof changes.password !== 'string' || changes.password.length < 12) {
       return { ok: false, error: 'Password must be at least 6 characters long' };
     }
     const newSalt = crypto.randomBytes(16).toString('hex');
@@ -356,13 +356,16 @@ function deleteAppUser(username) {
 // Resolves { ok, status, error?, setCookie?, user?, admin? }
 async function login(req, name, password) {
   const key = clientIp(req);
-  const f = fails.get(key);
-  if (f && f.until > Date.now()) return { ok: false, status: 429, error: 'Too many attempts, try again later' };
+  const ukey = 'u:' + String(name).toLowerCase().slice(0, 64); // kunci per akun, selain per IP (botnet banyak IP)
+  const locked = (k) => { const f = fails.get(k); return f && f.until > Date.now(); };
+  if (locked(key) || locked(ukey)) return { ok: false, status: 429, error: 'Too many attempts, try again later' };
 
   const bad = (extra = {}) => {
-    const cur = fails.get(key);
-    const n = (cur && cur.until === 0 ? cur.n : 0) + 1;
-    fails.set(key, { n, until: n >= MAX_FAILS ? Date.now() + LOCK_MS : 0 });
+    for (const k of [key, ukey]) {
+      const cur = fails.get(k);
+      const n = (cur && cur.until === 0 ? cur.n : 0) + 1;
+      fails.set(k, { n, until: n >= MAX_FAILS ? Date.now() + LOCK_MS : 0 });
+    }
     return { ok: false, status: 401, error: 'Invalid username or password', ...extra };
   };
 
@@ -376,7 +379,7 @@ async function login(req, name, password) {
     if (!valid) return bad();
     if (appUser.disabled) return { ok: false, status: 403, error: 'Account is disabled' };
 
-    fails.delete(key);
+    fails.delete(key); fails.delete(ukey);
     const token = crypto.randomBytes(32).toString('hex');
     sessions.set(token, { user: appUser.username, source: 'app', exp: Date.now() + SESSION_TTL_MS });
     const role = roleOf(appUser);
@@ -393,7 +396,7 @@ async function login(req, name, password) {
   const valid = await checkPassword(user ? user.name : 'nobody-' + crypto.randomBytes(4).toString('hex'), password);
   if (!user || !valid) return bad();
 
-  fails.delete(key);
+  fails.delete(key); fails.delete(ukey);
   const token = crypto.randomBytes(32).toString('hex');
   // Akun Linux: sudo/root = superadmin (perilaku lama = akses penuh), lainnya viewer.
   const lrole = user.admin ? 'superadmin' : 'viewer';

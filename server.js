@@ -2105,8 +2105,15 @@ setInterval(() => {
 // ---- http ----
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml' };
 
+// Inline script masih dipakai login.html, jadi script-src perlu 'unsafe-inline'. connect-src/form-action tetap menutup eksfiltrasi.
+const SEC_HEADERS = {
+  'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'SAMEORIGIN', 'Referrer-Policy': 'same-origin',
+  'Strict-Transport-Security': 'max-age=31536000',
+  'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'self'; base-uri 'self'; form-action 'self'",
+};
+
 function send(res, code, body, type = 'application/json') {
-  res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'SAMEORIGIN', 'Referrer-Policy': 'same-origin' });
+  res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store', ...SEC_HEADERS });
   res.end(body);
 }
 
@@ -2148,7 +2155,7 @@ function serveFile(req, res, file) {
     staticCache.set(fp, hit);
   }
 
-  const headers = { 'Content-Type': type, 'Cache-Control': 'no-cache', ETag: etag, 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'SAMEORIGIN', 'Referrer-Policy': 'same-origin' };
+  const headers = { 'Content-Type': type, 'Cache-Control': 'no-cache', ETag: etag, ...SEC_HEADERS };
   let body = hit.raw;
   if (hit.gz && /\bgzip\b/.test(req.headers['accept-encoding'] || '')) {
     headers['Content-Encoding'] = 'gzip';
@@ -2716,7 +2723,7 @@ async function runDeployJob(job, p) {
     if (!r.ok) throw new Error('mkdir project gagal\n' + r.output);
     job.createdDir = dest; // penanda untuk rollback: folder ini milik job ini (validate menjamin belum ada sebelumnya)
     if (p.framework === 'wordpress-theme') {
-      r = await runCmd(`curl -s -m 120 -o /tmp/wp-core-${job.id}.tar.gz https://wordpress.org/latest.tar.gz 2>&1 && tar -xzf /tmp/wp-core-${job.id}.tar.gz -C /tmp 2>&1 && cp -a /tmp/wordpress/. ${shq(dest)}/ 2>&1 && rm -rf /tmp/wordpress /tmp/wp-core-${job.id}.tar.gz`, { timeout: 300000 });
+      r = await runCmd(`curl -s -m 120 -o /tmp/wp-core-${job.id}.tar.gz https://wordpress.org/latest.tar.gz 2>&1 && T=$(mktemp -d /tmp/wp-core-XXXXXX) && tar -xzf /tmp/wp-core-${job.id}.tar.gz -C "$T" 2>&1 && cp -a "$T"/wordpress/. ${shq(dest)}/ 2>&1; rc=$?; rm -rf "$T" /tmp/wp-core-${job.id}.tar.gz; exit $rc`, { timeout: 300000 });
       if (!r.ok) throw new Error('download/extract WordPress core gagal\n' + r.output);
       await runCmd(`chown -R ${p.deployer}:www-data ${shq(dest)}`);
       jobStep(job, 'wp core download', 'ok', 'WordPress core fresh terpasang');
