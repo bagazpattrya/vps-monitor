@@ -907,13 +907,16 @@ function updateCronSchedule(user, oldSchedule, newSchedule, cmd, source) {
 function tailLog(file, lines = 100) {
   return new Promise((resolve) => {
     if (!file || typeof file !== 'string' || file.includes('\0')) return resolve({ ok: false, error: 'Invalid log path' });
-    const norm = path.normalize(file);
+    let norm = path.normalize(file);
     if (!path.isAbsolute(norm)) return resolve({ ok: false, error: 'Log path must be absolute' });
-    const allow = /^(\/var\/log\/|\/home\/[^/]+\/|\/var\/www\/|\/tmp\/)/.test(norm);
-    if (!allow) return resolve({ ok: false, error: 'Log path not allowed' });
-    exec(`tail -n ${Math.min(500, Math.max(10, parseInt(lines, 10) || 100))} "${norm.replace(/"/g, '')}" 2>&1`, { timeout: 5000, maxBuffer: 2 * 1024 * 1024 }, (err, stdout) => {
-      if (!fs.existsSync(norm)) return resolve({ ok: false, error: 'Log file not found: ' + norm });
-      resolve({ ok: true, path: norm, output: (stdout || '').slice(-20000) });
+    const allow = /^(\/var\/log\/|\/home\/[^/]+\/|\/var\/www\/|\/tmp\/)/;
+    const bad = (f) => !allow.test(f) || f.split('/').some((seg) => seg.startsWith('.'));
+    if (bad(norm)) return resolve({ ok: false, error: 'Log path not allowed' });
+    try { norm = fs.realpathSync(norm); } catch { return resolve({ ok: false, error: 'Log file not found: ' + norm }); }
+    if (bad(norm)) return resolve({ ok: false, error: 'Log path not allowed' }); // symlink keluar dari allowlist
+    const n = Math.min(500, Math.max(10, parseInt(lines, 10) || 100));
+    execFile('tail', ['-n', String(n), '--', norm], { timeout: 5000, maxBuffer: 2 * 1024 * 1024 }, (err, stdout, stderr) => {
+      resolve({ ok: true, path: norm, output: ((stdout || '') + (stderr || '')).slice(-20000) });
     });
   });
 }
@@ -4430,6 +4433,7 @@ const server = http.createServer(async (req, res) => {
     return send(res, r.ok ? 200 : 500, JSON.stringify(r));
   }
   if (p === '/api/workers/log') {
+    if (!session.admin) return send(res, 403, JSON.stringify({ error: 'Admin required' }));
     const file = url.searchParams.get('file');
     const lines = url.searchParams.get('lines') || 100;
     if (isHidden(session, file)) return send(res, 404, JSON.stringify({ ok: false, error: 'Not found' }));
