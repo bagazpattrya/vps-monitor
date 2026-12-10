@@ -808,7 +808,7 @@ function renderProcSummary() {
   $('procTopPill').className = 'pill ' + (top && Number(top.cpu) >= 80 ? 'down' : 'warn');
 
   $('procSpikeCount').textContent = rawSpikes.length;
-  $('procSpikeBadge').textContent = rawSpikes.length;
+  $('procSpikeBadge').textContent = rawSpikes.filter((s) => !s.status).length;
   $('procSpikeHistoryCount').textContent = rawSpikes.length;
   $('procSpikeThreshold').textContent = `${procMeta.spikeThreshold || 70}%`;
   $('procIntervalNote').textContent = `${(procMeta.intervalMs || 5000) / 1000}s`;
@@ -832,7 +832,7 @@ function renderProcSummary() {
 function renderProcessSpikes() {
   if (!isAdmin || !$('procSpikeList')) return;
   if (!rawSpikes.length) {
-    $('procSpikeList').innerHTML = '<tr><td colspan="6" style="color:var(--mut)">No CPU spikes recorded in the selected window.</td></tr>';
+    $('procSpikeList').innerHTML = '<tr><td colspan="7" style="color:var(--mut)">No CPU spikes recorded in the selected window.</td></tr>';
     return;
   }
   $('procSpikeList').innerHTML = rawSpikes.map((s, i) => {
@@ -844,9 +844,31 @@ function renderProcessSpikes() {
       <td style="color:var(--bad);font-weight:600">${(Number(s.peakCpu) || 0).toFixed(1)}%</td>
       <td>${top.pid ? `<code>${escHtml(top.pid)}</code> · ${escHtml(top.user || '—')}` : '—'}</td>
       <td><code class="cmd-code" title="${safeCmd}">${safeCmd}</code></td>
+      <td title="${escHtml([s.statusBy, s.note].filter(Boolean).join(': '))}">${spikeStatusCell(s)}</td>
       <td style="text-align:right"><button class="btn-sm" data-spike-index="${i}">Detail</button></td>
     </tr>`;
   }).join('');
+}
+
+function spikeStatusCell(s) {
+  const btn = (status, label, cls = '') => `<button class="btn-sm ${cls}" data-spike-id="${escHtml(s.id)}" data-spike-status="${status}">${label}</button>`;
+  if (s.status === 'resolved') return `<span class="pill ok">Resolved</span> ${btn('open', 'Reopen')}`;
+  if (s.status === 'ack') return `<span class="pill warn">Ack</span> ${btn('resolved', 'Resolve', 'ok')}`;
+  return `${btn('ack', 'Ack')} ${btn('resolved', 'Resolve', 'ok')}`;
+}
+
+async function updateSpikeStatus(id, status) {
+  let note;
+  if (status === 'resolved') {
+    note = prompt('Catatan penyelesaian (opsional):', '');
+    if (note === null) return;
+  }
+  try {
+    await api('POST', '/api/processes/spikes/status', { id, status, note });
+    await procs();
+  } catch (e) {
+    alert(e.message);
+  }
 }
 
 function showSpikeDetail(index) {
@@ -859,6 +881,8 @@ function showSpikeDetail(index) {
     `Peak system CPU: ${(Number(s.peakCpu) || 0).toFixed(1)}%`,
     `Peak process CPU: ${(Number(s.peakProcCpu) || 0).toFixed(1)}%`,
     `Samples: ${s.samples || 1}`,
+    `Status: ${s.status || 'open'}${s.statusBy ? ` by ${s.statusBy}, ${new Date(s.statusAt).toLocaleString([])}` : ''}`,
+    ...(s.note ? [`Note: ${s.note}`] : []),
     '',
     'Top processes:',
   ];
@@ -1395,6 +1419,8 @@ if ($('mysqlQueries')) {
 }
 if ($('procSpikeList')) {
   $('procSpikeList').addEventListener('click', (e) => {
+    const act = e.target.closest('[data-spike-status]');
+    if (act) return updateSpikeStatus(act.dataset.spikeId, act.dataset.spikeStatus);
     const btn = e.target.closest('[data-spike-index]');
     if (btn) showSpikeDetail(parseInt(btn.dataset.spikeIndex, 10));
   });

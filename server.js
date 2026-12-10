@@ -16,6 +16,7 @@ const projects = require('./projects');
 const consoleWs = require('./console');
 const traffic = require('./traffic');
 const orchestrator = require('./orchestrator');
+const { setSpikeStatus } = require('./spikes');
 
 const PORT = parseInt(process.env.PORT || '3001', 10);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -576,7 +577,7 @@ function recordProcessSpike(systemCpu, top) {
   const top5 = top.slice(0, 5).map(pickSpikeProc);
   let ep;
 
-  if (last && now - last.lastSeen < 60_000 && (last.top ? last.top.pid : null) === (topProc ? topProc.pid : null)) {
+  if (last && last.status !== 'resolved' && now - last.lastSeen < 60_000 && (last.top ? last.top.pid : null) === (topProc ? topProc.pid : null)) {
     ep = last;
     last.lastSeen = now;
     last.durationSec = Math.round((now - last.start) / 1000);
@@ -4309,6 +4310,16 @@ async function handleRequest(req, res) {
     const s = lastStats && (Date.now() - lastStats.time < SAMPLE_INTERVAL_MS * 1.5) ? lastStats : getStats();
     if (!lastStats || s !== lastStats) lastStats = s;
     return send(res, 200, JSON.stringify(s));
+  }
+  if (p === '/api/processes/spikes/status' && req.method === 'POST') {
+    if (!session.admin) return send(res, 403, JSON.stringify({ error: 'Admin required' }));
+    let body;
+    try { body = JSON.parse(await readBody(req)); } catch { return send(res, 400, JSON.stringify({ error: 'Bad request' })); }
+    const r = setSpikeStatus(processSpikes, body || {}, session.user);
+    if (r.error) return send(res, 400, JSON.stringify(r));
+    procSpikesDirty = true;
+    audit(session.user, 'spike.status', body.id, body.status);
+    return send(res, 200, JSON.stringify({ ok: true }));
   }
   if (p === '/api/processes') {
     const limit = Math.max(15, Math.min(500, parseInt(url.searchParams.get('limit'), 10) || 200));
