@@ -3599,11 +3599,15 @@ async function showHistTop(t, label) {
   $('topProcList').innerHTML = loadingHtml('Memuat…');
   try {
     const d = await api('GET', `/api/history/top?t=${t}`);
-    $('topProcList').innerHTML = (d.top.length ? `<div style="margin-bottom:8px;color:var(--mut)">CPU total: ${d.cpu}%</div>` : '') + (d.top.map((x) => `
+    const b = d.b;
+    const other = d.cpu != null ? Math.max(0, d.cpu - d.top.reduce((a, x) => a + x.c, 0)) : 0;
+    const sysHtml = b ? `<div style="margin-bottom:8px;color:var(--mut)">User ${b.us}% · Sistem/kernel ${b.sy}% · Tunggu disk (iowait) ${b.wa}% · Steal VPS ${b.st}%${d.sw != null ? ` · Swap ${d.sw}%` : ''}${d.mem != null ? ` · RAM ${d.mem}%` : ''}</div>` : '';
+    const otherHtml = d.top.length && other >= 1 ? `<div style="display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid var(--border)"><div><strong>Lainnya</strong> <span style="color:var(--mut);font-size:12px">proses kecil, kernel (kswapd), proses singkat</span></div><div style="white-space:nowrap">${other.toFixed(1)}% CPU</div></div>` : '';
+    $('topProcList').innerHTML = (d.top.length ? `<div style="margin-bottom:8px;color:var(--mut)">CPU total: ${d.cpu}%</div>` : '') + sysHtml + (d.top.map((x) => `
       <div style="display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid var(--border)">
         <div><strong>${escHtml(x.n)}</strong> <span style="color:var(--mut);font-size:12px">${escHtml(x.u)} · ${escHtml(x.s)}</span></div>
         <div style="white-space:nowrap">${x.c.toFixed(1)}% CPU</div>
-      </div>`).join('') || '<div style="color:var(--mut)">Tidak ada data proses untuk titik ini (data lama sebelum fitur ini aktif).</div>')
+      </div>`).join('') + otherHtml || '<div style="color:var(--mut)">Tidak ada data proses untuk titik ini (data lama sebelum fitur ini aktif).</div>')
       + histQueriesHtml(d);
   } catch (err) { $('topProcList').textContent = err.message || 'Gagal memuat proses'; }
 }

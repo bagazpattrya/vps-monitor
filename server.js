@@ -107,6 +107,20 @@ function cpuPercent() {
 // prime first reading
 prevCpu = cpuSnapshot();
 
+// Rincian CPU dari /proc/stat (os.cpus() tidak punya iowait/steal): persen user, sys, iowait, steal dari total.
+let prevStat = null;
+function cpuBreakdown() {
+  try {
+    const f = fs.readFileSync('/proc/stat', 'utf8').split('\n')[0].trim().split(/\s+/).slice(1).map(Number);
+    const cur = { us: f[0] + f[1], sy: f[2] + f[5] + f[6], wa: f[4], st: f[7] || 0, total: f.slice(0, 8).reduce((a, b) => a + (b || 0), 0) };
+    const p = prevStat; prevStat = cur;
+    const dt = p ? cur.total - p.total : 0;
+    if (dt <= 0) return null;
+    const pc = (k) => Math.round(((cur[k] - p[k]) / dt) * 1000) / 10;
+    return { us: pc('us'), sy: pc('sy'), wa: pc('wa'), st: pc('st') };
+  } catch { return null; }
+}
+
 function memInfo() {
   const total = os.totalmem();
   const free = os.freemem();
@@ -2173,6 +2187,8 @@ function sample() {
     l1: Number(lastStats.load.l1.toFixed(2)),
     l5: Number(lastStats.load.l5.toFixed(2)),
     top: topProcsNow(),
+    b: cpuBreakdown(),
+    sw: lastStats.mem.swapTotal ? Math.round((lastStats.mem.swapUsed / lastStats.mem.swapTotal) * 100) : 0,
   });
   const pt = history[history.length - 1];
   const mysqlRow = lastProcSnapshot.rows.find(isMysqlProc);
@@ -4656,7 +4672,7 @@ async function handleRequest(req, res) {
     if (!Number.isFinite(t)) return send(res, 400, JSON.stringify({ error: 'Bad request' }));
     const pt = history.reduce((best, x) => (!best || Math.abs(x.t - t) < Math.abs(best.t - t) ? x : best), null);
     const q = ((pt && pt.q) || []).filter((x) => !isHidden(session, [x.d, x.u, x.s]));
-    return send(res, 200, JSON.stringify({ t: pt ? pt.t : t, cpu: pt ? pt.cpu : null, top: (pt && pt.top) || [], q }));
+    return send(res, 200, JSON.stringify({ t: pt ? pt.t : t, cpu: pt ? pt.cpu : null, top: (pt && pt.top) || [], b: (pt && pt.b) || null, sw: pt ? pt.sw : null, mem: pt ? pt.mem : null, q }));
   }
   if (p === '/api/activity/track' && req.method === 'POST') {
     let body;
