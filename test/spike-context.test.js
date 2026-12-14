@@ -72,3 +72,29 @@ test('parseAccessLog dibatasi limit untuk banyak path', () => {
   assert.strictEqual(parseAccessLog(lines.join('\n'), T - 1000, T + 1000).length, 10);
   assert.strictEqual(parseAccessLog(lines.join('\n'), T - 1000, T + 1000, 3).length, 3);
 });
+
+const { summarizeSpike } = require('../spike-context');
+
+test('summarizeSpike: db dominan, tanpa index, project, request teratas', () => {
+  const ep = { context: {
+    mysql: { source: 'performance_schema', statements: [
+      { user: 'portal-user', db: 'portal_db', sql: 'select 1', count: 3, totalMs: 300, maxMs: 200, rowsExamined: 900, noIndex: true },
+      { user: 'x', db: 'other_db', sql: 'select 2', count: 1, totalMs: 100, maxMs: 100, rowsExamined: 1, noIndex: false },
+    ] },
+    apps: [{ project: 'portal', cmd: 'php artisan a' }, { project: 'portal', cmd: 'php artisan b' }, { project: '', cmd: 'node x' }],
+    web: [{ method: 'GET', path: '/api/t', count: 7, ips: [{ ip: '1.1.1.1', count: 7 }] }],
+  } };
+  const s = summarizeSpike(ep).join('\n');
+  assert.match(s, /75%.*portal_db/);
+  assert.match(s, /1 statement tanpa index/);
+  assert.match(s, /portal/);
+  assert.match(s, /GET \/api\/t.*7/);
+});
+
+test('summarizeSpike: kosong untuk self, tanpa context, atau context kosong', () => {
+  assert.deepStrictEqual(summarizeSpike({ self: true, context: {} }), []);
+  assert.deepStrictEqual(summarizeSpike({}), []);
+  const empty = summarizeSpike({ context: { mysql: { statements: [] }, apps: [], web: [] } });
+  assert.strictEqual(empty.length, 1);
+  assert.match(empty[0], /tidak ada/i);
+});

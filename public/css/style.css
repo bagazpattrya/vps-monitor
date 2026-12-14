@@ -1409,3 +1409,20 @@ body:has(.modal-backdrop.open) .wo-fab { display: none; } /* sembunyi saat drawe
 /* Badge jumlah di menu sidebar (Error Logs) */
 .nav-count { margin-left: auto; min-width: 20px; padding: 0 6px; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; color: var(--warn-tx); background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(245, 158, 11, 0.3); }
 .nav-count.crit { color: var(--bad-tx); background: rgba(239, 68, 68, 0.14); border-color: rgba(239, 68, 68, 0.35); }
+
+/* Spike detail drawer */
+.drawer.drawer-wide { width: min(900px, 100%); }
+.spike-head { padding: 12px 16px 0; display: flex; flex-direction: column; gap: 8px; }
+.spike-meta { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 12px; color: var(--mut); }
+.spike-meta b { color: var(--tx); font-size: 14px; }
+.spike-cmd { font-family: var(--font-mono); font-size: 11px; color: var(--mut); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.spike-status { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.spike-note { font-size: 11px; color: var(--mut); }
+.spike-summary { margin: 12px 16px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-elev); }
+.spike-summary h4 { margin: 0 0 6px; font-size: 12px; color: var(--mut); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+.spike-summary ul { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.6; }
+.spike-body { padding: 10px 16px 16px; overflow: auto; flex: 1; font-size: 12px; }
+.spike-empty { padding: 18px 0; color: var(--mut); }
+.spike-raw { margin: 0; font-family: var(--font-mono); font-size: 12px; white-space: pre-wrap; word-break: break-word; line-height: 1.6; }
+.sql-cell { font-family: var(--font-mono); font-size: 11px; max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.sql-cell.open { white-space: pre-wrap; word-break: break-word; max-width: none; }

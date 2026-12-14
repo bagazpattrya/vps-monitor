@@ -17,7 +17,7 @@ const consoleWs = require('./console');
 const traffic = require('./traffic');
 const orchestrator = require('./orchestrator');
 const { setSpikeStatus } = require('./spikes');
-const { isSelfSpike, pickAppProcs, groupStatements, parseAccessLog } = require('./spike-context');
+const { isSelfSpike, pickAppProcs, groupStatements, parseAccessLog, summarizeSpike } = require('./spike-context');
 
 const PORT = parseInt(process.env.PORT || '3001', 10);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -4424,7 +4424,7 @@ async function handleRequest(req, res) {
               web: (c.web || []).filter((w) => !isHidden(session, [w.path])),
             } };
           }
-          return out;
+          return out.context ? { ...out, summary: summarizeSpike(out) } : out;
         });
     }
     const byProj = new Map();

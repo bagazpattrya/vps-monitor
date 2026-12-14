@@ -68,4 +68,27 @@ function parseAccessLog(text, fromMs, toMs, limit = 10) {
     }));
 }
 
-module.exports = { isSelfSpike, pickAppProcs, groupStatements, parseAccessLog };
+// Ringkasan dugaan penyebab dari data konteks: murni hitungan, tanpa AI.
+function summarizeSpike(ep) {
+  const c = ep && !ep.self && ep.context;
+  if (!c) return [];
+  const out = [];
+  const st = (c.mysql && c.mysql.statements) || [];
+  const total = st.reduce((a, q) => a + q.totalMs, 0);
+  if (total > 0) {
+    const byDb = new Map();
+    for (const q of st) byDb.set(q.db || '-', (byDb.get(q.db || '-') || 0) + q.totalMs);
+    const [db, ms] = [...byDb].sort((a, b) => b[1] - a[1])[0];
+    const user = [...new Set(st.filter((q) => (q.db || '-') === db).map((q) => q.user).filter(Boolean))].slice(0, 2).join(', ');
+    out.push(`${Math.round((ms / total) * 100)}% waktu query berasal dari db ${db}${user ? ` (user ${user})` : ''}`);
+  }
+  const noIdx = st.filter((q) => q.noIndex);
+  if (noIdx.length) out.push(`${noIdx.length} statement tanpa index, ${noIdx.reduce((a, q) => a + q.rowsExamined, 0)} rows diperiksa`);
+  const projects = [...new Set((c.apps || []).map((a) => a.project).filter(Boolean))];
+  if (projects.length) out.push(`Project dengan proses aplikasi berjalan: ${projects.slice(0, 5).join(', ')}`);
+  const w = (c.web || [])[0];
+  if (w) out.push(`Request teratas: ${w.method} ${w.path} (${w.count}x${w.ips && w.ips[0] ? `, terbanyak dari ${w.ips[0].ip}` : ''})`);
+  return out.length ? out : ['Tidak ada konteks yang tertangkap'];
+}
+
+module.exports = { isSelfSpike, pickAppProcs, groupStatements, parseAccessLog, summarizeSpike };

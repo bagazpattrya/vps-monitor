@@ -1106,6 +1106,25 @@
   </div>
 </div>
 
+<div class="modal-backdrop drawer-backdrop" id="spikeDrawer">
+  <aside class="drawer drawer-wide">
+    <div class="modal-head">
+      <span id="spikeDrawerTitle">CPU spike</span>
+      <span style="display:flex;gap:8px;align-items:center">
+        <button class="btn-sm" id="spikeDrawerCopy">Copy</button>
+        <button class="btn" id="spikeDrawerClose" style="padding:2px 8px">✕</button>
+      </span>
+    </div>
+    <div class="spike-head">
+      <div class="spike-meta" id="spikeDrawerMeta"></div>
+      <code class="spike-cmd" id="spikeDrawerCmd"></code>
+      <div class="spike-status"><span id="spikeDrawerStatus"></span><span class="spike-note" id="spikeDrawerNote"></span></div>
+    </div>
+    <div class="spike-summary"><h4>Dugaan penyebab</h4><ul id="spikeDrawerSummary"></ul></div>
+    <div class="tabs" id="spikeDrawerTabs" style="padding:0 16px"></div>
+    <div class="spike-body" id="spikeDrawerBody"></div>
+  </aside>
+</div>
 <div class="modal-backdrop drawer-backdrop" id="topProcModal">
   <aside class="drawer">
     <div class="modal-head">

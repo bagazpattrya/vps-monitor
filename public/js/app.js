@@ -872,14 +872,13 @@ async function updateSpikeStatus(id, status) {
   try {
     await api('POST', '/api/processes/spikes/status', { id, status, note });
     await procs();
+    if ($('spikeDrawer').classList.contains('open')) renderSpikeDrawer();
   } catch (e) {
     alert(e.message);
   }
 }
 
-function showSpikeDetail(index) {
-  const s = rawSpikes[index];
-  if (!s) return;
+function spikeRawText(s) {
   const lines = [
     `Started: ${new Date(s.start).toLocaleString([])}`,
     `Last seen: ${new Date(s.lastSeen || s.start).toLocaleString([])}`,
@@ -918,7 +917,81 @@ function showSpikeDetail(index) {
       lines.push(`  ${fmtProcDuration(q.time)} · ${q.user}@${q.db || '-'} · seen ${q.seen}x${q.state ? ' · ' + q.state : ''}`, `    ${q.info}`);
     }
   }
-  openModalText(`CPU spike · ${new Date(s.start).toLocaleString([])}`, lines.join('\n'));
+  return lines.join('\n');
+}
+
+// ---- Spike detail drawer ----
+let spikeDrawerId = null;
+let spikeDrawerTab = 'mysql';
+const fmtMs = (v) => (v >= 1000 ? `${(v / 1000).toFixed(1)}s` : `${Math.round(v)}ms`);
+
+function spikeTable(head, rows, empty) {
+  if (!rows.length) return `<div class="spike-empty">${escHtml(empty)}</div>`;
+  return `<div class="table-wrap"><table><thead><tr>${head.map((h) => `<th>${escHtml(h)}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
+}
+
+function spikeTabBody(s, tab) {
+  const c = s.context || {};
+  if (tab === 'mysql') {
+    const st = (c.mysql && c.mysql.statements) || [];
+    if (!st.length && s.queries && s.queries.length) {
+      return spikeTable(['Waktu', 'Dilihat', 'User@db', 'SQL'], s.queries.map((q) => `<tr><td>${escHtml(fmtProcDuration(q.time))}</td><td>${q.seen}x</td><td>${escHtml(`${q.user}@${q.db || '-'}`)}</td><td class="sql-cell" title="Klik untuk memperluas">${escHtml(q.info)}</td></tr>`), '');
+    }
+    return spikeTable(['Total', 'Jumlah', 'Maks', 'User@host/db', 'Rows', 'SQL (klik untuk memperluas)'],
+      st.map((q) => `<tr class="${q.noIndex ? 'proc-row-spike' : ''}"><td><strong>${escHtml(fmtMs(q.totalMs))}</strong></td><td>${q.count}x</td><td>${escHtml(fmtMs(q.maxMs))}</td><td>${escHtml(`${q.user || '-'}@${q.host || '-'}/${q.db || '-'}`)}</td><td>${q.rowsExamined}${q.noIndex ? ' <span class="pill down">no index</span>' : ''}</td><td class="sql-cell" title="Klik untuk memperluas">${escHtml(q.sql)}</td></tr>`),
+      'Tidak ada statement MySQL tertangkap.');
+  }
+  if (tab === 'app') {
+    return spikeTable(['CPU', 'PID', 'User', 'Project', 'Command'],
+      (c.apps || []).map((a) => `<tr><td>${escHtml(a.cpu)}%</td><td><code>${escHtml(a.pid)}</code></td><td>${escHtml(a.user)}</td><td>${escHtml(a.project || '—')}</td><td class="sql-cell" title="Klik untuk memperluas">${escHtml(a.cmd)}</td></tr>`),
+      'Tidak ada proses aplikasi tertangkap.');
+  }
+  if (tab === 'web') {
+    return '<div class="spike-note">Domain tidak tersedia: format log nginx tidak memuat host.</div>' + spikeTable(['Jumlah', 'Method', 'Path', 'IP teratas'],
+      (c.web || []).map((w) => `<tr><td><strong>${w.count}x</strong></td><td>${escHtml(w.method)}</td><td class="sql-cell" title="Klik untuk memperluas">${escHtml(w.path)}</td><td>${escHtml((w.ips || []).map((i) => `${i.ip} (${i.count})`).join(', '))}</td></tr>`),
+      'Tidak ada request web tertangkap.');
+  }
+  if (tab === 'procs') {
+    return spikeTable(['CPU', 'PID', 'User', 'Command'],
+      (s.top5 || []).map((p) => `<tr><td>${escHtml(p.cpu)}%</td><td><code>${escHtml(p.pid)}</code></td><td>${escHtml(p.user)}</td><td class="sql-cell" title="Klik untuk memperluas">${escHtml(p.cmd)}</td></tr>`),
+      'Tidak ada data proses.');
+  }
+  return `<pre class="spike-raw">${escHtml(spikeRawText(s))}</pre>`;
+}
+
+function renderSpikeDrawer() {
+  const s = rawSpikes.find((x) => x.id === spikeDrawerId);
+  if (!s) return;
+  const c = s.context || {};
+  const counts = { mysql: ((c.mysql && c.mysql.statements) || s.queries || []).length, app: (c.apps || []).length, web: (c.web || []).length, procs: (s.top5 || []).length };
+  const top = s.top || {};
+  $('spikeDrawerTitle').textContent = `CPU spike · ${new Date(s.start).toLocaleString([])}`;
+  $('spikeDrawerStatus').innerHTML = spikeStatusCell(s);
+  $('spikeDrawerMeta').innerHTML = [
+    `<span><b>${(Number(s.peakCpu) || 0).toFixed(1)}%</b> puncak sistem</span>`,
+    `<span><b>${escHtml(fmtProcDuration(s.durationSec))}</b> durasi</span>`,
+    `<span><b>${s.samples || 1}</b> sampel</span>`,
+    `<span>${top.pid ? `PID <code>${escHtml(top.pid)}</code> · ${escHtml(top.user || '')} · ${(Number(s.peakProcCpu) || 0).toFixed(0)}%` : 'aggregate load'}</span>`,
+    ...(s.self ? ['<span class="pill warn">monitor sendiri</span>'] : []),
+  ].join('');
+  $('spikeDrawerCmd').textContent = top.cmd || '';
+  $('spikeDrawerNote').textContent = [s.statusBy && `${s.status} oleh ${s.statusBy}`, s.note].filter(Boolean).join(' · ');
+  const summary = s.self ? ['Spike dari monitor sendiri (scan disk), konteks tidak direkam.']
+    : (s.summary && s.summary.length ? s.summary : ['Tidak ada konteks untuk episode ini (episode lama atau belum sempat disnapshot).']);
+  $('spikeDrawerSummary').innerHTML = summary.map((t) => `<li>${escHtml(t)}</li>`).join('');
+  const tabs = [['mysql', 'MySQL'], ['app', 'App'], ['web', 'Web'], ['procs', 'Proses'], ['raw', 'Raw']];
+  $('spikeDrawerTabs').innerHTML = tabs.map(([k, label]) => `<button class="tab${k === spikeDrawerTab ? ' active' : ''}" data-spike-tab="${k}">${label}${counts[k] != null ? ` <span class="badge">${counts[k]}</span>` : ''}</button>`).join('');
+  $('spikeDrawerBody').innerHTML = spikeTabBody(s, spikeDrawerTab);
+}
+
+function showSpikeDetail(index) {
+  const s = rawSpikes[index];
+  if (!s) return;
+  spikeDrawerId = s.id;
+  const c = s.context;
+  spikeDrawerTab = c && (c.mysql.statements || []).length ? 'mysql' : c && (c.apps || []).length ? 'app' : s.queries && s.queries.length ? 'mysql' : 'procs';
+  renderSpikeDrawer();
+  $('spikeDrawer').classList.add('open');
 }
 
 function projTypePill(r) {
@@ -1440,6 +1513,27 @@ if ($('mysqlQueries')) {
     if (r) openModalText(`MySQL query · ID ${r.id} · ${r.user}@${r.db || '-'} · ${fmtProcDuration(r.time)}`, r.info);
   });
 }
+if ($('spikeDrawer')) {
+  const closeSpikeDrawer = () => $('spikeDrawer').classList.remove('open');
+  $('spikeDrawer').addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) return closeSpikeDrawer();
+    const act = e.target.closest('[data-spike-status]');
+    if (act) return updateSpikeStatus(act.dataset.spikeId, act.dataset.spikeStatus);
+    const tab = e.target.closest('[data-spike-tab]');
+    if (tab) { spikeDrawerTab = tab.dataset.spikeTab; return renderSpikeDrawer(); }
+    const cell = e.target.closest('.sql-cell');
+    if (cell) cell.classList.toggle('open');
+  });
+  $('spikeDrawerClose').addEventListener('click', closeSpikeDrawer);
+  $('spikeDrawerCopy').addEventListener('click', async () => {
+    const s = rawSpikes.find((x) => x.id === spikeDrawerId);
+    if (!s) return;
+    try { await navigator.clipboard.writeText(spikeRawText(s)); $('spikeDrawerCopy').textContent = 'Copied'; } catch { $('spikeDrawerCopy').textContent = 'Gagal'; }
+    setTimeout(() => { $('spikeDrawerCopy').textContent = 'Copy'; }, 1500);
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('spikeDrawer').classList.contains('open')) closeSpikeDrawer(); });
+}
+
 if ($('procSpikeHideSelf')) {
   $('procSpikeHideSelf').checked = hideSelfSpikes;
   $('procSpikeHideSelf').addEventListener('change', (e) => {
