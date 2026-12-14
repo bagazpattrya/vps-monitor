@@ -1426,3 +1426,12 @@ body:has(.modal-backdrop.open) .wo-fab { display: none; } /* sembunyi saat drawe
 .spike-raw { margin: 0; font-family: var(--font-mono); font-size: 12px; white-space: pre-wrap; word-break: break-word; line-height: 1.6; }
 .sql-cell { font-family: var(--font-mono); font-size: 11px; max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .sql-cell.open { white-space: pre-wrap; word-break: break-word; max-width: none; }
+
+/* Statement MySQL di drawer proses chart */
+.hq-title { margin: 16px 0 6px; font-size: 12px; color: var(--mut); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+.hq-note { font-size: 11px; color: var(--mut); margin-bottom: 6px; }
+.hq-item { padding: 8px 0; border-bottom: 1px solid var(--border); }
+.hq-item.hq-noidx { border-left: 3px solid var(--bad); padding-left: 8px; }
+.hq-line { font-size: 12px; margin-bottom: 4px; }
+.hq-sql { font-family: var(--font-mono); font-size: 11px; line-height: 1.5; word-break: break-word; cursor: pointer; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.hq-sql.open { display: block; }

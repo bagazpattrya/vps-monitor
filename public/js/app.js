@@ -3580,6 +3580,19 @@ $('dbDumpBtn').addEventListener('click', async () => {
     renderDbDump();
   } catch (err) { $('dbDumpList').textContent = err.message || 'Gagal memuat database'; }
 });
+// Statement MySQL teratas pada titik chart (pt.q, hanya tersimpan saat mysqld >= 15% CPU).
+function histQueriesHtml(d) {
+  const mysqlBusy = (d.top || []).some((x) => /^mysqld|^mariadbd/.test(x.n));
+  const head = '<h4 class="hq-title">MySQL saat itu</h4>';
+  if (!(d.q || []).length) {
+    return head + `<div style="color:var(--mut)">${mysqlBusy ? 'Query tidak tertangkap untuk titik ini (titik sebelum fitur ini aktif, atau query sudah lewat dari riwayat MySQL).' : 'MySQL tidak sibuk pada titik ini.'}</div>`;
+  }
+  return head + '<div class="hq-note">Statement yang selesai dalam ±10 detik, urut total waktu. Klik SQL untuk memperluas.</div>'
+    + d.q.map((q) => `<div class="hq-item${q.x ? ' hq-noidx' : ''}">
+      <div class="hq-line"><strong>${escHtml(fmtMs(q.ms))}</strong> total · ${q.n}x · <span style="color:var(--mut)">${escHtml(`${q.u || '-'}@${q.d || '-'}`)}</span>${q.x ? ' <span class="pill down">no index</span>' : ''}</div>
+      <div class="hq-sql" title="Klik untuk memperluas">${escHtml(q.s)}</div>
+    </div>`).join('');
+}
 async function showHistTop(t, label) {
   $('topProcTitle').textContent = `Proses pada ${label}`;
   $('topProcModal').classList.add('open');
@@ -3590,10 +3603,15 @@ async function showHistTop(t, label) {
       <div style="display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid var(--border)">
         <div><strong>${escHtml(x.n)}</strong> <span style="color:var(--mut);font-size:12px">${escHtml(x.u)} · ${escHtml(x.s)}</span></div>
         <div style="white-space:nowrap">${x.c.toFixed(1)}% CPU</div>
-      </div>`).join('') || '<div style="color:var(--mut)">Tidak ada data proses untuk titik ini (data lama sebelum fitur ini aktif).</div>');
+      </div>`).join('') || '<div style="color:var(--mut)">Tidak ada data proses untuk titik ini (data lama sebelum fitur ini aktif).</div>')
+      + histQueriesHtml(d);
   } catch (err) { $('topProcList').textContent = err.message || 'Gagal memuat proses'; }
 }
-$('topProcModal').addEventListener('click', (e) => { if (e.target === e.currentTarget) e.currentTarget.classList.remove('open'); });
+$('topProcModal').addEventListener('click', (e) => {
+  if (e.target === e.currentTarget) e.currentTarget.classList.remove('open');
+  const sql = e.target.closest('.hq-sql');
+  if (sql) sql.classList.toggle('open');
+});
 $('topProcClose').addEventListener('click', () => $('topProcModal').classList.remove('open'));
 $('dbDumpSearch').addEventListener('input', renderDbDump);
 $('dbDumpSort').addEventListener('change', renderDbDump);

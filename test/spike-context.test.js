@@ -98,3 +98,21 @@ test('summarizeSpike: kosong untuk self, tanpa context, atau context kosong', ()
   assert.strictEqual(empty.length, 1);
   assert.match(empty[0], /tidak ada/i);
 });
+
+const { compactStatements } = require('../spike-context');
+
+test('compactStatements: ringkas per titik chart, maks 3, SQL 200 karakter', () => {
+  const rows = [
+    { user: 'u', host: 'h', db: 'd', digest: 'A', sql: 'x'.repeat(500), ms: 40.4, rowsExamined: 1, noIndex: true },
+    { user: 'u', host: 'h', db: 'd', digest: 'A', sql: 'x'.repeat(500), ms: 10, rowsExamined: 1, noIndex: false },
+    { user: 'u', host: 'h', db: 'e', digest: 'B', sql: 'b', ms: 5, rowsExamined: 0, noIndex: false },
+    { user: 'u', host: 'h', db: 'f', digest: 'C', sql: 'c', ms: 4, rowsExamined: 0, noIndex: false },
+    { user: 'u', host: 'h', db: 'g', digest: 'D', sql: 'd', ms: 3, rowsExamined: 0, noIndex: false },
+    { user: 'u', host: 'h', db: 'h', digest: 'E', sql: null, ms: 99, rowsExamined: 0, noIndex: false },
+  ];
+  const q = compactStatements(rows);
+  assert.strictEqual(q.length, 3);
+  assert.deepStrictEqual({ u: q[0].u, d: q[0].d, n: q[0].n, ms: q[0].ms, x: q[0].x }, { u: 'u', d: 'd', n: 2, ms: 50, x: 1 });
+  assert.strictEqual(q[0].s.length, 200);
+  assert.deepStrictEqual(compactStatements([]), []);
+});

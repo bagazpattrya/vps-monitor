@@ -91,4 +91,9 @@ function summarizeSpike(ep) {
   return out.length ? out : ['Tidak ada konteks yang tertangkap'];
 }
 
-module.exports = { isSelfSpike, pickAppProcs, groupStatements, parseAccessLog, summarizeSpike };
+// Ringkas statement per titik chart (disimpan di history.json, jadi harus kecil): 3 teratas, SQL 200 karakter.
+function compactStatements(rows, limit = 3) {
+  return groupStatements(rows, limit).map((q) => ({ u: q.user, d: q.db, n: q.count, ms: Math.round(q.totalMs), x: q.noIndex ? 1 : 0, s: q.sql.slice(0, 200) }));
+}
+
+module.exports = { compactStatements, isSelfSpike, pickAppProcs, groupStatements, parseAccessLog, summarizeSpike };

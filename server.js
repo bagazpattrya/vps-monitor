@@ -17,7 +17,7 @@ const consoleWs = require('./console');
 const traffic = require('./traffic');
 const orchestrator = require('./orchestrator');
 const { setSpikeStatus } = require('./spikes');
-const { isSelfSpike, pickAppProcs, groupStatements, parseAccessLog, summarizeSpike } = require('./spike-context');
+const { isSelfSpike, pickAppProcs, groupStatements, parseAccessLog, summarizeSpike, compactStatements } = require('./spike-context');
 
 const PORT = parseInt(process.env.PORT || '3001', 10);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -2173,7 +2173,26 @@ function sample() {
     l5: Number(lastStats.load.l5.toFixed(2)),
     top: topProcsNow(),
   });
+  const pt = history[history.length - 1];
+  const mysqlRow = lastProcSnapshot.rows.find(isMysqlProc);
+  if (mysqlRow && mysqlRow.cpu >= SAMPLE_QUERY_MIN_CPU) captureSampleQueries(pt).catch(() => {});
   if (history.length > MAX_POINTS) history = history.slice(-MAX_POINTS);
+}
+
+// Simpan statement MySQL teratas per titik chart (pt.q) saat mysqld lagi sibuk, supaya klik chart bisa menjawab
+// "MySQL sedang mengerjakan apa". Hanya jalan bila mysqld >= SAMPLE_QUERY_MIN_CPU, satu spawn mysql per sampel.
+const SAMPLE_QUERY_MIN_CPU = 15;
+let sampleQueryBusy = false;
+async function captureSampleQueries(pt) {
+  if (sampleQueryBusy) return;
+  sampleQueryBusy = true;
+  try {
+    const rows = await readSpikeStatements(SAMPLE_INTERVAL_MS / 1000 + 1);
+    const q = rows && rows.length ? compactStatements(rows) : [];
+    if (q.length) pt.q = q;
+  } finally {
+    sampleQueryBusy = false;
+  }
 }
 sample();
 setInterval(sample, SAMPLE_INTERVAL_MS);
@@ -4635,7 +4654,8 @@ async function handleRequest(req, res) {
     const t = parseInt(new URL(req.url, 'http://x').searchParams.get('t'), 10);
     if (!Number.isFinite(t)) return send(res, 400, JSON.stringify({ error: 'Bad request' }));
     const pt = history.reduce((best, x) => (!best || Math.abs(x.t - t) < Math.abs(best.t - t) ? x : best), null);
-    return send(res, 200, JSON.stringify({ t: pt ? pt.t : t, cpu: pt ? pt.cpu : null, top: (pt && pt.top) || [] }));
+    const q = ((pt && pt.q) || []).filter((x) => !isHidden(session, [x.d, x.u, x.s]));
+    return send(res, 200, JSON.stringify({ t: pt ? pt.t : t, cpu: pt ? pt.cpu : null, top: (pt && pt.top) || [], q }));
   }
   if (p === '/api/activity/track' && req.method === 'POST') {
     let body;
