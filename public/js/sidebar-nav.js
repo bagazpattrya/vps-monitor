@@ -43,7 +43,7 @@
         badge.hidden = !n;
         badge.textContent = n > 999 ? '999+' : String(n);
         badge.classList.toggle('crit', !!prod.critical);
-        badge.title = `${n} error production 24 jam terakhir (${prod.critical || 0} critical)`;
+        badge.title = `${n} error (non-warning) production 24 jam terakhir (${prod.critical || 0} critical)`;
       } catch { /* abaikan: badge tetap seperti sebelumnya */ }
     };
     loadErrCount();

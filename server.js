@@ -1343,15 +1343,15 @@ function buildErrorReport(hours, force = false, session = null, from = 0, to = 0
   }
 
   // Kategori dibaca tiap report (bukan di cache log) supaya "Ubah Kategori" langsung berlaku.
-  // Tanpa override: repo dev = 'dev', sisanya (termasuk log sistem) = 'production'.
+  // Tanpa override: log sistem = 'system', repo dev = 'dev', sisanya = 'production'.
   const cats = loadGitCategories();
   const categoryById = new Map(visibleSources.map((s) => {
-    const cat = String(cats[s.relPath] || (!s.system && isDevProjectName(s.project) ? 'dev' : 'production')).toLowerCase();
+    const cat = String(cats[s.relPath] || (s.system ? 'system' : isDevProjectName(s.project) ? 'dev' : 'production')).toLowerCase();
     return [s.id, cat === 'prod' ? 'production' : cat];
   }));
   summary.production = { critical: 0, total: 0 };
   for (const e of entries) {
-    if (categoryById.get(e.sourceId) !== 'production') continue;
+    if (categoryById.get(e.sourceId) !== 'production' || e.level === 'WARNING') continue;
     summary.production.total++;
     if (e.critical) summary.production.critical++;
   }

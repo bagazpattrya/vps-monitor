@@ -5,6 +5,7 @@ let errorViewEntries = [];
 let errorLevel = 'all';
 let errorSorted = [];
 let errorShowLimit = 100;
+let categoryTouched = false;
 const errorSelected = new Set();
 
 async function j(u) {
@@ -123,8 +124,10 @@ function renderErrorProjects() {
 
 function renderErrorCategories() {
   const sel = $('errorCategory');
-  const cur = sel.value;
+  // Default hanya production; dev/system muncul kalau filter diganti ke "All categories" atau kategori lain.
+  const cur = categoryTouched ? sel.value : 'production';
   const cats = [...new Set(errorSorted.map(e => e.category))].sort();
+  if (!cats.includes('production')) cats.push('production');
   if (cur && !cats.includes(cur)) cats.push(cur); // pilihan tetap ada walau sedang 0 entry
   sel.innerHTML = '<option value="">All categories</option>' + cats.map(c => `<option value="${escHtml(c)}">${escHtml(c)}</option>`).join('');
   sel.value = cur;
@@ -381,7 +384,7 @@ function setProject(name, push = true) {
 window.addEventListener('popstate', () => setProject(new URLSearchParams(location.search).get('project') || '', false));
 if ($('errorProject')) $('errorProject').addEventListener('change', () => setProject($('errorProject').value));
 // Seleksi dibuang: baris yang tersembunyi oleh filter tidak boleh ikut terhapus.
-$('errorCategory').addEventListener('change', () => { errorSelected.clear(); rerenderErrors(); });
+$('errorCategory').addEventListener('change', () => { categoryTouched = true; errorSelected.clear(); rerenderErrors(); });
 if ($('errorBack')) $('errorBack').addEventListener('click', () => setProject(''));
 if ($('errorWindow')) $('errorWindow').addEventListener('change', () => {
   const custom = $('errorWindow').value === 'custom';
