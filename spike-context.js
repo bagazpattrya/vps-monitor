@@ -1,0 +1,71 @@
+'use strict';
+// Fungsi murni untuk konteks CPU spike: mana yang milik monitor, proses aplikasi,
+// statement MySQL, dan request nginx. Dipisah dari server.js supaya bisa diuji.
+const path = require('path');
+
+const SQL_MAX = 1000;
+const MONTHS = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 };
+
+function isSelfSpike(top, selfPid = process.pid) {
+  return Boolean(top) && String(top.pid) === String(selfPid);
+}
+
+function pickAppProcs(rows, limit = 10) {
+  const isApp = (r) => {
+    const cmd = String(r.cmd || '');
+    if (cmd.startsWith('php-fpm:') || String(r.pid) === String(process.pid)) return false;
+    const prog = path.basename(cmd.split(' ')[0]);
+    return /^(php[\d.]*|node)$/.test(prog) || /\bartisan\b/.test(cmd);
+  };
+  return rows.filter(isApp)
+    .sort((a, b) => (b.cpu || 0) - (a.cpu || 0))
+    .slice(0, limit)
+    .map((r) => ({ pid: r.pid, user: r.user, cpu: r.cpu, cmd: String(r.cmd || '').slice(0, 300), project: r.project || '' }));
+}
+
+function groupStatements(rows, limit = 15) {
+  const groups = new Map();
+  for (const r of rows) {
+    if (!r || !r.sql) continue;
+    const key = `${r.digest || r.sql.slice(0, 200)}|${r.user}|${r.db}`;
+    let g = groups.get(key);
+    if (!g) {
+      g = { user: r.user || '', host: r.host || '', db: r.db || '', sql: String(r.sql).slice(0, SQL_MAX), count: 0, totalMs: 0, maxMs: 0, rowsExamined: 0, noIndex: false };
+      groups.set(key, g);
+    }
+    g.count += 1;
+    g.totalMs += r.ms || 0;
+    g.maxMs = Math.max(g.maxMs, r.ms || 0);
+    g.rowsExamined += r.rowsExamined || 0;
+    g.noIndex = g.noIndex || Boolean(r.noIndex);
+  }
+  return [...groups.values()].sort((a, b) => b.totalMs - a.totalMs).slice(0, limit);
+}
+
+// Format combined nginx: ip - user [dd/Mon/yyyy:HH:MM:SS +zzzz] "METHOD /path HTTP/x" status ...
+const LOG_RE = /^(\S+) \S+ \S+ \[(\d{2})\/(\w{3})\/(\d{4}):(\d{2}):(\d{2}):(\d{2}) ([+-])(\d{2})(\d{2})\] "([A-Z]+) (\S+)/;
+
+function parseAccessLog(text, fromMs, toMs, limit = 10) {
+  const groups = new Map();
+  for (const line of String(text).split('\n')) {
+    const m = LOG_RE.exec(line);
+    if (!m || !(m[3] in MONTHS)) continue;
+    const sign = m[8] === '-' ? -1 : 1;
+    const t = Date.UTC(+m[4], MONTHS[m[3]], +m[2], +m[5], +m[6], +m[7]) - sign * (+m[9] * 60 + +m[10]) * 60000;
+    if (t < fromMs || t > toMs) continue;
+    const key = `${m[11]} ${m[12].split('?')[0]}`;
+    let g = groups.get(key);
+    if (!g) { g = { method: m[11], path: m[12].split('?')[0].slice(0, 200), count: 0, ipCounts: new Map() }; groups.set(key, g); }
+    g.count += 1;
+    g.ipCounts.set(m[1], (g.ipCounts.get(m[1]) || 0) + 1);
+  }
+  return [...groups.values()]
+    .sort((a, b) => b.count - a.count)
+    .slice(0, limit)
+    .map((g) => ({
+      method: g.method, path: g.path, count: g.count,
+      ips: [...g.ipCounts].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([ip, count]) => ({ ip, count })),
+    }));
+}
+
+module.exports = { isSelfSpike, pickAppProcs, groupStatements, parseAccessLog };
