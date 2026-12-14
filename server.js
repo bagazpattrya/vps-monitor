@@ -572,7 +572,9 @@ async function captureSpikeQueries(ep) {
 // Satu snapshot pada satu waktu, paling sering sekali per SPIKE_QUERY_INTERVAL_MS, tidak memblokir sampler.
 const NGINX_ACCESS_LOG = '/var/log/nginx/access.log';
 const ACCESS_LOG_TAIL_BYTES = 2 * 1024 * 1024;
+const SPIKE_CONTEXT_KEEP = 100; // konteks hanya disimpan di 100 episode terbaru supaya process-spikes.json tidak membengkak
 let spikeContextBusy = false;
+let consumerEnabledAt = 0;
 let spikeContextAt = 0;
 
 // TIMER_* performance_schema = pikodetik sejak server mulai; jendela waktu dihitung dari variabel status Uptime.
@@ -582,7 +584,10 @@ function spikeStatementsSql(table, windowSec) {
 }
 
 async function readSpikeStatements(windowSec) {
-  await runFile('mysql', ['-BNe', "UPDATE performance_schema.setup_consumers SET ENABLED='YES' WHERE NAME='events_statements_history_long'"], { timeout: 4000 });
+  if (Date.now() - consumerEnabledAt > 600_000) { // consumer kembali NO setelah MySQL restart; cek ulang tiap 10 menit
+    consumerEnabledAt = Date.now();
+    await runFile('mysql', ['-BNe', "UPDATE performance_schema.setup_consumers SET ENABLED='YES' WHERE NAME='events_statements_history_long'"], { timeout: 4000 });
+  }
   for (const table of ['events_statements_history_long', 'events_statements_history']) {
     const r = await runFile('mysql', ['-BNe', spikeStatementsSql(table, windowSec)], { timeout: 4000 });
     if (!r.ok) return null;
@@ -672,6 +677,7 @@ function recordProcessSpike(systemCpu, top) {
     };
     processSpikes.push(ep);
     if (processSpikes.length > PROC_MAX_SPIKES) processSpikes = processSpikes.slice(-PROC_MAX_SPIKES);
+    for (const old of processSpikes.slice(0, -SPIKE_CONTEXT_KEEP)) delete old.context;
   }
   procSpikesDirty = true;
   if (isSelfSpike(topProc)) { ep.self = true; return; }
