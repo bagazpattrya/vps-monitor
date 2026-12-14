@@ -791,6 +791,10 @@ function renderProcs() {
   }).join('');
 }
 
+let hideSelfSpikes = true;
+try { hideSelfSpikes = localStorage.getItem('hideSelfSpikes') !== '0'; } catch {}
+const visibleSpikes = () => (hideSelfSpikes ? rawSpikes.filter((s) => !s.self) : rawSpikes);
+
 function renderProcSummary() {
   const top = rawProcs.slice().sort((a, b) => (Number(b.cpu) || 0) - (Number(a.cpu) || 0))[0];
   const systemCpu = Number(procMeta.systemCpu) || 0;
@@ -807,13 +811,14 @@ function renderProcSummary() {
   $('procTopCmd').title = top ? top.cmd : '';
   $('procTopPill').className = 'pill ' + (top && Number(top.cpu) >= 80 ? 'down' : 'warn');
 
-  $('procSpikeCount').textContent = rawSpikes.length;
-  $('procSpikeBadge').textContent = rawSpikes.filter((s) => !s.status).length;
-  $('procSpikeHistoryCount').textContent = rawSpikes.length;
+  const shown = visibleSpikes();
+  $('procSpikeCount').textContent = shown.length;
+  $('procSpikeBadge').textContent = shown.filter((s) => !s.status).length;
+  $('procSpikeHistoryCount').textContent = shown.length;
   $('procSpikeThreshold').textContent = `${procMeta.spikeThreshold || 70}%`;
   $('procIntervalNote').textContent = `${(procMeta.intervalMs || 5000) / 1000}s`;
 
-  const last = rawSpikes[0];
+  const last = shown[0];
   if (last) {
     $('procLastSpikeCpu').textContent = `${(Number(last.peakCpu) || 0).toFixed(1)}%`;
     $('procLastSpikeTime').textContent = new Date(last.lastSeen || last.start).toLocaleString([]);
@@ -831,18 +836,19 @@ function renderProcSummary() {
 
 function renderProcessSpikes() {
   if (!isAdmin || !$('procSpikeList')) return;
-  if (!rawSpikes.length) {
+  if (!visibleSpikes().length) {
     $('procSpikeList').innerHTML = '<tr><td colspan="7" style="color:var(--mut)">No CPU spikes recorded in the selected window.</td></tr>';
     return;
   }
   $('procSpikeList').innerHTML = rawSpikes.map((s, i) => {
+    if (hideSelfSpikes && s.self) return '';
     const top = s.top || {};
     const safeCmd = escHtml(top.cmd || '—');
     return `<tr>
       <td>${escHtml(new Date(s.start).toLocaleString([]))}</td>
       <td>${escHtml(fmtProcDuration(s.durationSec))}</td>
       <td style="color:var(--bad);font-weight:600">${(Number(s.peakCpu) || 0).toFixed(1)}%</td>
-      <td>${top.pid ? `<code>${escHtml(top.pid)}</code> · ${escHtml(top.user || '—')}` : '—'}</td>
+      <td>${top.pid ? `<code>${escHtml(top.pid)}</code> · ${escHtml(top.user || '—')}` : '—'}${s.self ? ' <span class="pill warn">monitor</span>' : ''}</td>
       <td><code class="cmd-code" title="${safeCmd}">${safeCmd}</code></td>
       <td title="${escHtml([s.statusBy, s.note].filter(Boolean).join(': '))}">${spikeStatusCell(s)}</td>
       <td style="text-align:right"><button class="btn-sm" data-spike-index="${i}">Detail</button></td>
@@ -889,7 +895,24 @@ function showSpikeDetail(index) {
   for (const p of (s.top5 || [])) {
     lines.push(`  ${String(p.cpu).padStart(6)}%  PID ${p.pid}  ${p.user}  ${p.cmd}`);
   }
-  if (s.queries && s.queries.length) {
+  const c = s.context;
+  if (s.self) {
+    lines.push('', 'Spike dari monitor sendiri (scan disk), konteks tidak direkam.');
+  } else if (c) {
+    const st = (c.mysql && c.mysql.statements) || [];
+    lines.push('', `MySQL statements (${(c.mysql && c.mysql.source) || '-'}):`);
+    if (!st.length) lines.push('  tidak tertangkap');
+    for (const q of st) {
+      lines.push(`  ${q.count}x · ${Math.round(q.totalMs)}ms total · max ${Math.round(q.maxMs)}ms · ${q.user || '-'}@${q.host || '-'}/${q.db || '-'} · rows ${q.rowsExamined}${q.noIndex ? ' · NO INDEX' : ''}`, `    ${q.sql}`);
+    }
+    lines.push('', 'App processes:');
+    if (!(c.apps || []).length) lines.push('  tidak tertangkap');
+    for (const a of (c.apps || [])) lines.push(`  ${String(a.cpu).padStart(6)}%  PID ${a.pid}  ${a.user}  ${a.project ? '[' + a.project + '] ' : ''}${a.cmd}`);
+    lines.push('', 'Web requests (nginx, domain tidak tersedia di format log):');
+    if (!(c.web || []).length) lines.push('  tidak tertangkap');
+    for (const w of (c.web || [])) lines.push(`  ${w.count}x ${w.method} ${w.path}`, `    ${(w.ips || []).map((i) => `${i.ip} (${i.count})`).join(', ')}`);
+  }
+  if (!c || (c.mysql && c.mysql.source === 'processlist')) if (s.queries && s.queries.length) {
     lines.push('', 'MySQL queries running during the spike (longest first):');
     for (const q of s.queries) {
       lines.push(`  ${fmtProcDuration(q.time)} · ${q.user}@${q.db || '-'} · seen ${q.seen}x${q.state ? ' · ' + q.state : ''}`, `    ${q.info}`);
@@ -1415,6 +1438,15 @@ if ($('mysqlQueries')) {
     if (!cell) return;
     const r = rawMysqlQueries.find(x => x.id === parseInt(cell.dataset.mysqlQuery, 10));
     if (r) openModalText(`MySQL query · ID ${r.id} · ${r.user}@${r.db || '-'} · ${fmtProcDuration(r.time)}`, r.info);
+  });
+}
+if ($('procSpikeHideSelf')) {
+  $('procSpikeHideSelf').checked = hideSelfSpikes;
+  $('procSpikeHideSelf').addEventListener('change', (e) => {
+    hideSelfSpikes = e.target.checked;
+    try { localStorage.setItem('hideSelfSpikes', hideSelfSpikes ? '1' : '0'); } catch {}
+    renderProcSummary();
+    renderProcessSpikes();
   });
 }
 if ($('procSpikeList')) {
