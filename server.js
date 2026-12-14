@@ -17,6 +17,7 @@ const consoleWs = require('./console');
 const traffic = require('./traffic');
 const orchestrator = require('./orchestrator');
 const { setSpikeStatus } = require('./spikes');
+const { isSelfSpike, pickAppProcs, groupStatements, parseAccessLog } = require('./spike-context');
 
 const PORT = parseInt(process.env.PORT || '3001', 10);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -530,7 +531,7 @@ function readProcSnapshot() {
 }
 
 function pickSpikeProc(row) {
-  return row ? { pid: row.pid, user: row.user, cpu: row.cpu, mem: row.mem, cmd: row.cmd } : null;
+  return row ? { pid: row.pid, user: row.user, cpu: row.cpu, mem: row.mem, cmd: row.cmd, project: row.project || '' } : null;
 }
 
 function isMysqlProc(row) {
@@ -564,6 +565,75 @@ async function captureSpikeQueries(ep) {
     procSpikesDirty = true;
   } finally {
     spikeQueryBusy = false;
+  }
+}
+
+// Konteks episode spike: statement MySQL (performance_schema), proses aplikasi, dan request nginx.
+// Satu snapshot pada satu waktu, paling sering sekali per SPIKE_QUERY_INTERVAL_MS, tidak memblokir sampler.
+const NGINX_ACCESS_LOG = '/var/log/nginx/access.log';
+const ACCESS_LOG_TAIL_BYTES = 2 * 1024 * 1024;
+let spikeContextBusy = false;
+let spikeContextAt = 0;
+
+// TIMER_* performance_schema = pikodetik sejak server mulai; jendela waktu dihitung dari variabel status Uptime.
+// Transaksi kosong (START TRANSACTION/COMMIT) dibuang karena hanya noise.
+function spikeStatementsSql(table, windowSec) {
+  return `SELECT IFNULL(t.PROCESSLIST_USER,''), IFNULL(SUBSTRING_INDEX(t.PROCESSLIST_HOST,':',1),''), IFNULL(e.CURRENT_SCHEMA,''), IFNULL(e.DIGEST,''), ROUND(e.TIMER_WAIT/1000000000,1), IFNULL(e.ROWS_EXAMINED,0), IF(e.NO_INDEX_USED>0,1,0), IFNULL(LEFT(e.SQL_TEXT,1000),'') FROM performance_schema.${table} e LEFT JOIN performance_schema.threads t ON t.THREAD_ID=e.THREAD_ID WHERE e.THREAD_ID <> PS_CURRENT_THREAD_ID() AND e.SQL_TEXT IS NOT NULL AND e.SQL_TEXT NOT IN ('START TRANSACTION','COMMIT','BEGIN','ROLLBACK') AND e.TIMER_END >= ((SELECT VARIABLE_VALUE FROM performance_schema.global_status WHERE VARIABLE_NAME='Uptime') - ${Math.max(1, Math.round(windowSec))}) * 1000000000000 ORDER BY e.TIMER_WAIT DESC LIMIT 300`;
+}
+
+async function readSpikeStatements(windowSec) {
+  await runFile('mysql', ['-BNe', "UPDATE performance_schema.setup_consumers SET ENABLED='YES' WHERE NAME='events_statements_history_long'"], { timeout: 4000 });
+  for (const table of ['events_statements_history_long', 'events_statements_history']) {
+    const r = await runFile('mysql', ['-BNe', spikeStatementsSql(table, windowSec)], { timeout: 4000 });
+    if (!r.ok) return null;
+    const unesc = (v) => v.replace(/\\([nt\\])/g, (_, c) => (c === 'n' ? '\n' : c === 't' ? '\t' : '\\'));
+    const rows = [];
+    for (const line of r.output.split('\n')) {
+      const f = line.split('\t');
+      if (f.length < 8) continue;
+      rows.push({ user: f[0], host: f[1], db: f[2], digest: f[3], ms: Number(f[4]) || 0, rowsExamined: Number(f[5]) || 0, noIndex: f[6] === '1', sql: unesc(f.slice(7).join('\t')) });
+    }
+    if (rows.length) return rows;
+  }
+  return [];
+}
+
+function readAccessLogTail() {
+  try {
+    const fd = fs.openSync(NGINX_ACCESS_LOG, 'r');
+    try {
+      const size = fs.fstatSync(fd).size;
+      const len = Math.min(size, ACCESS_LOG_TAIL_BYTES);
+      const buf = Buffer.alloc(len);
+      fs.readSync(fd, buf, 0, len, size - len);
+      return buf.toString('utf8');
+    } finally { fs.closeSync(fd); }
+  } catch { return ''; }
+}
+
+async function captureSpikeContext(ep, rows, topProc) {
+  if (spikeContextBusy || Date.now() - spikeContextAt < SPIKE_QUERY_INTERVAL_MS) return;
+  spikeContextBusy = true;
+  spikeContextAt = Date.now();
+  try {
+    const to = Date.now();
+    const from = Math.max(ep.start - 10_000, to - 120_000);
+    let statements = null;
+    try { statements = await readSpikeStatements((to - from) / 1000); } catch { statements = null; }
+    let source = 'performance_schema';
+    if (!statements || !statements.length) {
+      source = 'processlist';
+      if (isMysqlProc(topProc)) await captureSpikeQueries(ep).catch(() => {});
+    }
+    ep.context = {
+      at: to,
+      mysql: { source, statements: statements ? groupStatements(statements) : [] },
+      apps: pickAppProcs(rows),
+      web: parseAccessLog(readAccessLogTail(), from, to),
+    };
+    procSpikesDirty = true;
+  } finally {
+    spikeContextBusy = false;
   }
 }
 
@@ -604,7 +674,8 @@ function recordProcessSpike(systemCpu, top) {
     if (processSpikes.length > PROC_MAX_SPIKES) processSpikes = processSpikes.slice(-PROC_MAX_SPIKES);
   }
   procSpikesDirty = true;
-  if (isMysqlProc(topProc)) captureSpikeQueries(ep).catch(() => {});
+  if (isSelfSpike(topProc)) { ep.self = true; return; }
+  captureSpikeContext(ep, top, topProc).catch(() => {});
 }
 
 function recordProjHist(rows) {
@@ -4335,7 +4406,20 @@ async function handleRequest(req, res) {
         .filter((s) => !since || s.lastSeen >= since)
         .slice(-100)
         .reverse()
-        .map((sp) => sp.queries ? { ...sp, queries: sp.queries.filter((q) => !isHidden(session, [q.db, q.user, q.info])) } : sp);
+        .map((sp) => {
+          let out = sp;
+          if (sp.queries) out = { ...out, queries: sp.queries.filter((q) => !isHidden(session, [q.db, q.user, q.info])) };
+          if (sp.context) {
+            const c = sp.context;
+            out = { ...out, context: {
+              ...c,
+              mysql: { ...c.mysql, statements: (c.mysql.statements || []).filter((q) => !isHidden(session, [q.db, q.user, q.sql])) },
+              apps: (c.apps || []).filter((a) => !isHidden(session, [a.project, a.cmd])),
+              web: (c.web || []).filter((w) => !isHidden(session, [w.path])),
+            } };
+          }
+          return out;
+        });
     }
     const byProj = new Map();
     for (const r of (lastProcSnapshot.rows.length ? lastProcSnapshot.rows : [])) {
