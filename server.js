@@ -578,9 +578,10 @@ let consumerEnabledAt = 0;
 let spikeContextAt = 0;
 
 // TIMER_* performance_schema = pikodetik sejak server mulai; jendela waktu dihitung dari variabel status Uptime.
-// Transaksi kosong (START TRANSACTION/COMMIT) dibuang karena hanya noise.
+// Dibuang: transaksi kosong, SET NAMES/use <db> (setup koneksi aplikasi), dan query monitor sendiri (tiap snapshot memakai
+// koneksi baru, jadi PS_CURRENT_THREAD_ID() saja tidak cukup; klien mysql membuang komentar, jadi dikenali dari awal teksnya).
 function spikeStatementsSql(table, windowSec) {
-  return `SELECT IFNULL(t.PROCESSLIST_USER,''), IFNULL(SUBSTRING_INDEX(t.PROCESSLIST_HOST,':',1),''), IFNULL(e.CURRENT_SCHEMA,''), IFNULL(e.DIGEST,''), ROUND(e.TIMER_WAIT/1000000000,1), IFNULL(e.ROWS_EXAMINED,0), IF(e.NO_INDEX_USED>0,1,0), IFNULL(LEFT(e.SQL_TEXT,1000),'') FROM performance_schema.${table} e LEFT JOIN performance_schema.threads t ON t.THREAD_ID=e.THREAD_ID WHERE e.THREAD_ID <> PS_CURRENT_THREAD_ID() AND e.SQL_TEXT IS NOT NULL AND e.SQL_TEXT NOT IN ('START TRANSACTION','COMMIT','BEGIN','ROLLBACK') AND e.TIMER_END >= ((SELECT VARIABLE_VALUE FROM performance_schema.global_status WHERE VARIABLE_NAME='Uptime') - ${Math.max(1, Math.round(windowSec))}) * 1000000000000 ORDER BY e.TIMER_WAIT DESC LIMIT 300`;
+  return `SELECT IFNULL(t.PROCESSLIST_USER,''), IFNULL(SUBSTRING_INDEX(t.PROCESSLIST_HOST,':',1),''), IFNULL(e.CURRENT_SCHEMA,''), IFNULL(e.DIGEST,''), ROUND(e.TIMER_WAIT/1000000000,1), IFNULL(e.ROWS_EXAMINED,0), IF(e.NO_INDEX_USED>0,1,0), IFNULL(LEFT(e.SQL_TEXT,1000),'') FROM performance_schema.${table} e LEFT JOIN performance_schema.threads t ON t.THREAD_ID=e.THREAD_ID WHERE e.THREAD_ID <> PS_CURRENT_THREAD_ID() AND e.SQL_TEXT IS NOT NULL AND e.SQL_TEXT NOT IN ('START TRANSACTION','COMMIT','BEGIN','ROLLBACK') AND e.SQL_TEXT NOT LIKE 'select @@version_comment%' AND e.SQL_TEXT <> 'select $$' AND e.SQL_TEXT NOT LIKE 'SET NAMES%' AND e.SQL_TEXT NOT LIKE 'SET SESSION%' AND e.SQL_TEXT NOT LIKE 'use %' AND e.SQL_TEXT NOT LIKE 'SELECT IFNULL(t.PROCESSLIST_USER%' AND e.SQL_TEXT NOT LIKE 'UPDATE performance_schema.setup_consumers%' AND e.SQL_TEXT NOT LIKE '%information_schema.PROCESSLIST%' AND e.TIMER_END >= ((SELECT VARIABLE_VALUE FROM performance_schema.global_status WHERE VARIABLE_NAME='Uptime') - ${Math.max(1, Math.round(windowSec))}) * 1000000000000 ORDER BY e.TIMER_WAIT DESC LIMIT 300`;
 }
 
 async function readSpikeStatements(windowSec) {
