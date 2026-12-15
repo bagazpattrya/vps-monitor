@@ -1119,6 +1119,31 @@ function visitorBadge(v) {
 // ---- Traffic per domain (data dari /api/traffic/stats, log nginx traffic-vhost.log) ----
 let tsRange = '1h';
 let tsHost = '';
+let tsStep = 60000;
+const HTTP_TEXT = { 200: 'OK', 301: 'Moved', 302: 'Redirect', 304: 'Not Modified', 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed', 408: 'Timeout', 413: 'Too Large', 429: 'Too Many Requests', 499: 'Client Closed', 500: 'Server Error', 502: 'Bad Gateway', 503: 'Unavailable', 504: 'Gateway Timeout' };
+async function tsOpenDetail(t) {
+  const from = Number(t), to = from + tsStep;
+  const clock = (ms) => new Date(ms).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+  $('tsModalTitle').textContent = `Request ${clock(from)}–${clock(to)} WIB${tsHost ? ' · ' + tsHost : ''}`;
+  $('tsModalBody').className = 'modal-body rich';
+  $('tsModalBody').textContent = 'Memuat…';
+  $('tsModal').classList.add('open');
+  try {
+    const d = await j(`/api/traffic/detail?from=${from}&to=${to}` + (tsHost ? '&host=' + encodeURIComponent(tsHost) : ''));
+    const ipRows = d.ips.map((x) => `<tr><td>${escHtml(x.ip)}</td><td>${x.n}</td><td>${x.s4}</td><td>${x.s5}</td></tr>`).join('');
+    const rows = d.groups.map((g) => {
+      const cls = g.status >= 500 ? 'down' : g.status >= 400 ? 'warn' : 'ok';
+      return `<tr><td>${escHtml(g.ip)}</td><td>${escHtml(g.host)}</td><td>${escHtml(g.method)}</td><td><span class="ts-clip" title="${escHtml(g.path)}">${escHtml(g.path)}</span></td>
+        <td><span class="pill ${cls}">${g.status} ${HTTP_TEXT[g.status] || ''}</span></td><td>${g.n}</td><td>${new Date(g.first).toLocaleTimeString('id-ID')}</td></tr>`;
+    }).join('') || '<tr><td colspan="7" style="color:var(--mut)">Tidak ada request di rentang ini</td></tr>';
+    $('tsModalBody').innerHTML = `<p style="margin-top:0;color:var(--mut);font-size:12px">${d.total.toLocaleString('id-ID')} request, ${d.groupsTotal} kombinasi IP/URL/status${d.groupsTotal > d.groups.length ? ` (tampil ${d.groups.length} teratas)` : ''}${d.truncated ? ' · log sangat besar, hasil bisa tidak lengkap' : ''}. Error (5xx, 4xx) di atas.</p>
+      <div class="table-wrap"><table><thead><tr><th>IP</th><th>Host</th><th>Method</th><th>URL</th><th>Status</th><th>Hit</th><th>Pertama</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <div class="table-wrap" style="margin-top:14px"><table><thead><tr><th>IP</th><th>Request</th><th>4xx</th><th>5xx</th></tr></thead><tbody>${ipRows}</tbody></table></div>`;
+  } catch (e) {
+    $('tsModalBody').className = 'modal-body err';
+    $('tsModalBody').textContent = 'Gagal memuat detail: ' + e.message;
+  }
+}
 function tsChartSvg(series, stepMs) {
   const W = 800, H = 130;
   if (!series.length) return '<div style="color:var(--mut);font-size:12px;padding:40px 0;text-align:center">Belum ada data</div>';
@@ -1130,7 +1155,7 @@ function tsChartSvg(series, stepMs) {
     const hOk = (Math.max(0, p.total - p.s4 - p.s5) / max) * H, hWarn = (p.s4 / max) * H, hErr = (p.s5 / max) * H;
     let y = H;
     const seg = (hh, c) => { if (hh <= 0) return ''; y -= hh; return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${hh.toFixed(1)}" fill="${c}"/>`; };
-    return `<g><title>${clock(p.t)} WIB: ${p.total} req (4xx ${p.s4}, 5xx ${p.s5})</title>${seg(hOk, '#06b6d4')}${seg(hWarn, '#f59e0b')}${seg(hErr, '#ef4444')}<rect x="${x.toFixed(1)}" y="0" width="${w.toFixed(1)}" height="${H}" fill="transparent"/></g>`;
+    return `<g class="ts-bar" data-t="${p.t}" style="cursor:pointer"><title>${clock(p.t)} WIB: ${p.total} req (4xx ${p.s4}, 5xx ${p.s5}) — klik untuk detail</title>${seg(hOk, '#06b6d4')}${seg(hWarn, '#f59e0b')}${seg(hErr, '#ef4444')}<rect x="${x.toFixed(1)}" y="0" width="${w.toFixed(1)}" height="${H}" fill="transparent"/></g>`;
   }).join('');
   const unit = stepMs >= 3600e3 ? 'jam' : Math.round(stepMs / 60000) + ' mnt';
   // Label di HTML (bukan <text> SVG) karena preserveAspectRatio="none" akan meregangkan teks.
@@ -1146,6 +1171,7 @@ async function trafficStats() {
     $('tsMeta').innerHTML = `${escHtml(d.host || 'semua domain')} · ${t.perMin ?? 0} req/menit · rata-rata ${t.avgMs || 0} ms · ${fmtBytes(t.bytes || 0)} keluar · 4xx ${t.s4 || 0} / 5xx ${t.s5 || 0}` +
       (d.peak && d.peak.n ? ` · puncak ${d.peak.n} req pada ${new Date(d.peak.t).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}` : '') +
       ' · <span style="color:#06b6d4">■</span> 2xx/3xx <span style="color:#f59e0b">■</span> 4xx <span style="color:#ef4444">■</span> 5xx';
+    tsStep = d.stepMs || 60000;
     $('tsChart').innerHTML = tsChartSvg(d.series || [], d.stepMs || 60000);
     const sel = $('tsHost');
     const opts = ['<option value="">Semua domain</option>'].concat((d.domains || []).map((x) => `<option value="${escHtml(x.host)}"${x.host === tsHost ? ' selected' : ''}>${escHtml(x.host)}</option>`));
@@ -1163,6 +1189,8 @@ async function trafficStats() {
 document.addEventListener('click', (e) => {
   const tab = e.target.closest && e.target.closest('#tsRange .tab');
   if (tab) { tsRange = tab.dataset.r; document.querySelectorAll('#tsRange .tab').forEach((b) => b.classList.toggle('active', b === tab)); trafficStats(); return; }
+  const bar = e.target.closest && e.target.closest('#tsChart .ts-bar');
+  if (bar) { tsOpenDetail(bar.dataset.t); return; }
   const row = e.target.closest && e.target.closest('#tsDomains tr[data-host]');
   if (row) { tsHost = row.dataset.host; $('tsHost').value = tsHost; trafficStats(); }
 });
@@ -3548,9 +3576,11 @@ $('gitList').addEventListener('click', async (e) => {
 });
 
 $('gitModalClose').addEventListener('click', () => $('gitModal').classList.remove('open'));
+$('tsModalClose').addEventListener('click', () => $('tsModal').classList.remove('open'));
 $('gitModal').addEventListener('click', (e) => {
   if (e.target === $('gitModal')) $('gitModal').classList.remove('open');
 });
+$('tsModal').addEventListener('click', (e) => { if (e.target === $('tsModal')) $('tsModal').classList.remove('open'); });
 
 // Backup Events
 $('backupRefreshBtn').addEventListener('click', backups);

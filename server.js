@@ -4668,6 +4668,11 @@ async function handleRequest(req, res) {
     const host = (url.searchParams.get('host') || '').slice(0, 120);
     return send(res, 200, JSON.stringify(trafficStats.query(range, host)));
   }
+  if (p === '/api/traffic/detail') {
+    if (!session.admin) return send(res, 403, JSON.stringify({ error: 'Admin required' }));
+    const d = trafficStats.detail(url.searchParams.get('from'), url.searchParams.get('to'), (url.searchParams.get('host') || '').slice(0, 120));
+    return send(res, d.error ? 400 : 200, JSON.stringify(d));
+  }
   if (p === '/api/storage') {
     const force = url.searchParams.get('force') === '1' && session.admin; // du berat: hanya admin
     const s = getStorageBreakdown(force);
