@@ -15,6 +15,7 @@ const chats = require('./chats');
 const projects = require('./projects');
 const consoleWs = require('./console');
 const traffic = require('./traffic');
+const { shouldRefreshGitTags } = require('./git-refresh');
 const trafficStats = require('./traffic-stats');
 const orchestrator = require('./orchestrator');
 const { setSpikeStatus } = require('./spikes');
@@ -729,9 +730,13 @@ function projHistStats() {
   return { out, hours: projHist.length };
 }
 
+let gitTagTryAt = 0;
 function sampleProcesses() {
   // Project list dipakai untuk tag proses; refresh jarang karena getGitProjects menjalankan git per repo.
-  if (Date.now() - gitCache.time > 300_000) { try { getGitProjects(true); } catch {} }
+  if (shouldRefreshGitTags(Date.now(), gitCache.time, gitTagTryAt)) {
+    gitTagTryAt = Date.now();
+    refreshGitProjectsAsync().catch(() => {}); // asinkron + berbagi satu scan; jangan getGitProjects(true) yang sinkron dan memblokir event loop
+  }
   const rows = readProcSnapshot();
   if (!rows.length) return;
   const sorted = rows.slice().sort((a, b) => b.cpu - a.cpu);
