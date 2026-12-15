@@ -691,13 +691,18 @@ code {
   overflow-x: auto;
   overflow-y: hidden;
 }
-/* Lebar .chart-box diatur JS (titik x 4px) supaya riwayat panjang bisa digeser kiri/kanan. */
+/* Scroll virtual: canvas selebar layar (sticky), .chart-spacer hanya memberi lebar scroll. JS mengatur ukuran dan jendela data. */
 .chart-box {
+  position: sticky;
+  left: 0;
+  width: 100%;
+  height: 100%;
+}
+.chart-spacer {
   position: absolute;
   top: 0;
-  bottom: 0;
   left: 0;
-  min-width: 100%;
+  height: 1px;
 }
 .chart-legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 14px; margin-bottom: 6px; }
 .chart-legend button { display: inline-flex; align-items: center; gap: 6px; background: none; border: 0; padding: 2px 4px; color: var(--chart-tx); font-size: 11px; cursor: pointer; }

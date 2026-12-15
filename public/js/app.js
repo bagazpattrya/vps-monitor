@@ -1439,7 +1439,30 @@ document.addEventListener('themechange', () => {
 let histTimes = [];
 let histShownLimit = 0;
 const HIST_PX_PER_POINT = 4;
-const HIST_MAX_WIDTH = 16000; // batas aman ukuran canvas browser (x devicePixelRatio)
+let histTotal = 0;
+// Scroll virtual: canvas hanya selebar layar; scrollbar menggeser jendela data (min/max sumbu x). Tidak ada canvas raksasa.
+function applyHistWindow() {
+  if (!chart || !histTotal) return;
+  const sc = $('histScroll');
+  const visible = Math.min(histTotal, Math.max(30, Math.floor(sc.clientWidth / HIST_PX_PER_POINT)));
+  const start = Math.max(0, Math.min(histTotal - visible, Math.round(sc.scrollLeft / HIST_PX_PER_POINT)));
+  chart.options.scales.x.min = start;
+  chart.options.scales.x.max = start + visible - 1;
+  chart.options.scales.x.ticks.maxTicksLimit = Math.max(6, Math.round(sc.clientWidth / 110));
+  chart.update('none');
+}
+let histScrollRaf = 0;
+$('histScroll').addEventListener('scroll', () => {
+  if (histScrollRaf) return;
+  histScrollRaf = requestAnimationFrame(() => { histScrollRaf = 0; applyHistWindow(); });
+});
+window.addEventListener('resize', () => { sizeHistBox(); applyHistWindow(); });
+function sizeHistBox() {
+  const sc = $('histScroll');
+  $('histSpacer').style.width = `${histTotal * HIST_PX_PER_POINT}px`; // dulu: scrollbar bisa muncul dan mengubah clientHeight
+  $('histBox').style.width = `${sc.clientWidth}px`;
+  $('histBox').style.height = `${sc.clientHeight}px`;
+}
 async function hist() {
   try {
     const d = await j(`/api/history?limit=${histLimit}`);
@@ -1478,10 +1501,10 @@ async function hist() {
     ];
 
     const sc = $('histScroll');
-    const wantW = Math.min(HIST_MAX_WIDTH, Math.max(sc.clientWidth, d.points.length * HIST_PX_PER_POINT));
+    histTotal = d.points.length;
     const stickRight = histShownLimit !== histLimit || sc.scrollLeft + sc.clientWidth >= sc.scrollWidth - 8;
-    $('histBox').style.width = `${wantW}px`;
-    const xTicks = Math.max(8, Math.round(wantW / 110));
+    sizeHistBox();
+    const xTicks = Math.max(6, Math.round(sc.clientWidth / 110));
     if (!chart) {
       chart = new Chart($('hist'), {
         type: 'line',
@@ -1529,12 +1552,12 @@ async function hist() {
       const hidden = chart.data.datasets.map((_, i) => !chart.isDatasetVisible(i));
       chart.data.labels = labels;
       chart.data.datasets = datasets;
-      chart.options.scales.x.ticks.maxTicksLimit = xTicks;
       hidden.forEach((h, i) => { if (h) chart.setDatasetVisibility(i, false); });
       chart.update();
     }
     histShownLimit = histLimit;
     if (stickRight) sc.scrollLeft = sc.scrollWidth;
+    applyHistWindow();
   } catch (e) {}
 }
 
