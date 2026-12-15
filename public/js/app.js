@@ -1437,15 +1437,16 @@ document.addEventListener('themechange', () => {
 });
 
 let histTimes = [];
-let histShownLimit = 0;
-const HIST_PX_PER_POINT = 4;
+const HIST_FETCH = 25920; // seluruh riwayat server; tab 15m..24h = lebar jendela yang terlihat, sisanya bisa digeser
 let histTotal = 0;
+function histVisible() { return Math.min(histTotal, histLimit); }
+function histPx() { return $('histScroll').clientWidth / Math.max(1, histVisible()); }
 // Scroll virtual: canvas hanya selebar layar; scrollbar menggeser jendela data (min/max sumbu x). Tidak ada canvas raksasa.
 function applyHistWindow() {
   if (!chart || !histTotal) return;
   const sc = $('histScroll');
-  const visible = Math.min(histTotal, Math.max(30, Math.floor(sc.clientWidth / HIST_PX_PER_POINT)));
-  const start = Math.max(0, Math.min(histTotal - visible, Math.round(sc.scrollLeft / HIST_PX_PER_POINT)));
+  const visible = histVisible();
+  const start = Math.max(0, Math.min(histTotal - visible, Math.round(sc.scrollLeft / histPx())));
   chart.options.scales.x.min = start;
   chart.options.scales.x.max = start + visible - 1;
   chart.options.scales.x.ticks.maxTicksLimit = Math.max(6, Math.round(sc.clientWidth / 110));
@@ -1459,13 +1460,13 @@ $('histScroll').addEventListener('scroll', () => {
 window.addEventListener('resize', () => { sizeHistBox(); applyHistWindow(); });
 function sizeHistBox() {
   const sc = $('histScroll');
-  $('histSpacer').style.width = `${histTotal * HIST_PX_PER_POINT}px`; // dulu: scrollbar bisa muncul dan mengubah clientHeight
+  $('histSpacer').style.width = `${histTotal * histPx()}px`; // dulu: scrollbar bisa muncul dan mengubah clientHeight
   $('histBox').style.width = `${sc.clientWidth}px`;
   $('histBox').style.height = `${sc.clientHeight}px`;
 }
 async function hist() {
   try {
-    const d = await j(`/api/history?limit=${histLimit}`);
+    const d = await j(`/api/history?limit=${HIST_FETCH}`);
     histTimes = d.points.map(p => p.t);
     const labels = d.points.map(p => new Date(p.t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
     const datasets = [
@@ -1502,7 +1503,7 @@ async function hist() {
 
     const sc = $('histScroll');
     histTotal = d.points.length;
-    const stickRight = histShownLimit !== histLimit || sc.scrollLeft + sc.clientWidth >= sc.scrollWidth - 8;
+    const stickRight = sc.scrollLeft + sc.clientWidth >= sc.scrollWidth - 8;
     sizeHistBox();
     const xTicks = Math.max(6, Math.round(sc.clientWidth / 110));
     if (!chart) {
@@ -1555,7 +1556,6 @@ async function hist() {
       hidden.forEach((h, i) => { if (h) chart.setDatasetVisibility(i, false); });
       chart.update();
     }
-    histShownLimit = histLimit;
     if (stickRight) sc.scrollLeft = sc.scrollWidth;
     applyHistWindow();
   } catch (e) {}
@@ -1668,7 +1668,10 @@ $('histTabs').addEventListener('click', (e) => {
   document.querySelectorAll('#histTabs .tab').forEach(b => b.classList.remove('active'));
   btn.classList.add('active');
   histLimit = parseInt(btn.dataset.limit, 10);
-  hist();
+  const sc = $('histScroll');
+  sizeHistBox();
+  sc.scrollLeft = sc.scrollWidth;
+  applyHistWindow();
 });
 
 let rawGitProjects = [];

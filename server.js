@@ -29,7 +29,7 @@ const HISTORY_FILE = path.join(DATA_DIR, 'history.json');
 const ACTIVITY_FILE = path.join(DATA_DIR, 'activity.jsonl');
 const MAX_ACTIVITY = 5000;
 const SAMPLE_INTERVAL_MS = 10_000;
-const MAX_POINTS = 8640; // 24h @ 10s
+const MAX_POINTS = 25920; // 3 hari @ 10s (chart bisa digeser ke hari sebelumnya)
 const PROC_INTERVAL_MS = 5_000;
 const PROC_MAX_SPIKES = 500;
 const PROC_SPIKE_SYSTEM = 70;
@@ -4712,8 +4712,13 @@ async function handleRequest(req, res) {
     return send(res, 200, JSON.stringify(r));
   }
   if (p === '/api/history') {
-    const limit = Math.min(8640, Math.max(10, parseInt(url.searchParams.get('limit') || '720', 10)));
-    return send(res, 200, JSON.stringify({ intervalMs: SAMPLE_INTERVAL_MS, points: history.slice(-limit).map(({ top: _t, ...pt }) => pt) }));
+    const limit = Math.min(MAX_POINTS, Math.max(10, parseInt(url.searchParams.get('limit') || '720', 10)));
+    const body = JSON.stringify({ intervalMs: SAMPLE_INTERVAL_MS, points: history.slice(-limit).map(({ top: _t, ...pt }) => pt) });
+    if (/\bgzip\b/.test(req.headers['accept-encoding'] || '')) {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Encoding': 'gzip', 'Cache-Control': 'no-store', ...SEC_HEADERS });
+      return res.end(zlib.gzipSync(body));
+    }
+    return send(res, 200, body);
   }
   if (p === '/api/history/top') {
     if (!session.admin) return send(res, 403, JSON.stringify({ error: 'Admin required' }));
