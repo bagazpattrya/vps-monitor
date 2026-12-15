@@ -50,6 +50,30 @@
     setInterval(loadErrCount, 60000);
   }
 
+  // Titik status Micro WA di menu. Non-admin dapat 403 / belum dikonfigurasi → menu tetap tersembunyi.
+  const mwLink = document.getElementById('navLinkMicrowa');
+  if (mwLink) {
+    const badge = document.createElement('span');
+    badge.className = 'nav-count';
+    badge.hidden = true;
+    mwLink.appendChild(badge);
+    const loadMw = async () => {
+      if (document.hidden) return;
+      try {
+        const r = await fetch('/api/microwa/status');
+        if (!r.ok) return;
+        const s = await r.json();
+        if (!s.configured) return;
+        mwLink.style.display = '';
+        badge.hidden = s.up !== false; // hanya tampil saat DOWN
+        badge.textContent = 'DOWN';
+        badge.classList.add('crit');
+      } catch { /* abaikan */ }
+    };
+    loadMw();
+    setInterval(loadMw, 60000);
+  }
+
   // Focus handling is driven by the class change so it also covers mouse open/close.
   let returnFocus = null;
   let wasOpen = isOpen();

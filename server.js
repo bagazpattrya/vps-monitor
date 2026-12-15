@@ -1313,6 +1313,48 @@ async function refreshMicrowaLogs() {
 setInterval(refreshMicrowaLogs, 60_000).unref();
 refreshMicrowaLogs();
 
+// Cek up/down micro-wa: GET /health tiap 60 detik, riwayat 24 jam di memori.
+// shortcut: riwayat hilang saat monitor restart, upgrade kalau perlu uptime jangka panjang.
+const MICROWA_HISTORY_MAX = 1440;
+const microwaHealth = { history: [], since: 0, up: null };
+async function probeMicrowa() {
+  const base = String(process.env.MICROWA_URL || '').trim().replace(/\/+$/, '');
+  if (!base) return;
+  const t0 = Date.now();
+  let ok = false, status = 0, error = '';
+  try {
+    const r = await fetch(base + '/health', { signal: AbortSignal.timeout(8000), redirect: 'manual' });
+    status = r.status;
+    ok = r.status === 200 && (await r.json().catch(() => ({}))).status === 'ok';
+    if (!ok) error = 'HTTP ' + r.status;
+  } catch (e) { error = e.name === 'TimeoutError' ? 'timeout' : ((e.cause && e.cause.code) || e.message || 'gagal'); }
+  const rec = { t: t0, ok, ms: Date.now() - t0, status, error };
+  const h = microwaHealth;
+  if (h.up !== ok) h.since = t0;
+  h.up = ok;
+  h.history.push(rec);
+  if (h.history.length > MICROWA_HISTORY_MAX) h.history.shift();
+}
+function microwaStatus() {
+  const base = String(process.env.MICROWA_URL || '').trim();
+  if (!base) return { configured: false };
+  const h = microwaHealth, last = h.history[h.history.length - 1] || null;
+  const day = h.history.filter((r) => r.t >= Date.now() - 86400_000);
+  const okN = day.filter((r) => r.ok).length;
+  return {
+    configured: true,
+    url: base,
+    up: h.up,
+    since: h.since,
+    last,
+    uptime24h: day.length ? Math.round((okN / day.length) * 10000) / 100 : null,
+    checks24h: day.length,
+    history: h.history.slice(-120),
+  };
+}
+setInterval(probeMicrowa, 60_000).unref();
+probeMicrowa();
+
 function collectErrorLogs(force = false) {
   const now = Date.now();
   if (!force && errorLogsCache.data && now - errorLogsCache.time < LOG_CACHE_MS) return errorLogsCache.data;
@@ -4579,6 +4621,11 @@ async function handleRequest(req, res) {
     errorLogsCache = { time: 0, data: null };
     return send(res, 200, JSON.stringify(r));
   }
+  if (p === '/api/microwa/status') {
+    if (!session.admin) return send(res, 403, JSON.stringify({ error: 'Admin required' }));
+    if (url.searchParams.get('force') === '1') await probeMicrowa();
+    return send(res, 200, JSON.stringify(microwaStatus()));
+  }
   if (p === '/api/services') return send(res, 200, JSON.stringify({ time: Date.now(), services: getServices() }));
   if (p === '/api/traffic') {
     if (!session.admin) return send(res, 403, JSON.stringify({ error: 'Admin required' }));
@@ -5430,7 +5477,7 @@ async function handleRequest(req, res) {
     return send(res, 200, JSON.stringify({ ok: true, id: job.id }));
   }
 
-  let file = p === '/' ? '/index.html' : p === '/errors' ? '/errors.html' : p === '/chat' ? '/chat.html' : p === '/console' ? '/console.html' : p === '/orders' ? '/orders.html' : p;
+  let file = p === '/' ? '/index.html' : p === '/errors' ? '/errors.html' : p === '/chat' ? '/chat.html' : p === '/console' ? '/console.html' : p === '/orders' ? '/orders.html' : p === '/microwa' ? '/microwa.html' : p;
   file = path.normalize(file).replace(/^(\.\.[\/\\])+/, '');
   serveFile(req, res, file);
 }
