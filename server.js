@@ -15,6 +15,7 @@ const chats = require('./chats');
 const projects = require('./projects');
 const consoleWs = require('./console');
 const traffic = require('./traffic');
+const trafficStats = require('./traffic-stats');
 const orchestrator = require('./orchestrator');
 const { setSpikeStatus } = require('./spikes');
 const { isSelfSpike, pickAppProcs, groupStatements, parseAccessLog, summarizeSpike, compactStatements } = require('./spike-context');
@@ -4531,6 +4532,12 @@ async function handleRequest(req, res) {
     if (!session.admin) return send(res, 403, JSON.stringify({ error: 'Admin required' }));
     return send(res, 200, JSON.stringify(traffic.collect(url.searchParams.get('force') === '1')));
   }
+  if (p === '/api/traffic/stats') {
+    if (!session.admin) return send(res, 403, JSON.stringify({ error: 'Admin required' }));
+    const range = url.searchParams.get('range') || '1h';
+    const host = (url.searchParams.get('host') || '').slice(0, 120);
+    return send(res, 200, JSON.stringify(trafficStats.query(range, host)));
+  }
   if (p === '/api/storage') {
     const force = url.searchParams.get('force') === '1' && session.admin; // du berat: hanya admin
     const s = getStorageBreakdown(force);
@@ -5377,6 +5384,7 @@ server.on('upgrade', (req, socket, head) => {
   socket.destroy();
 });
 
+trafficStats.start();
 server.listen(PORT, HOST, () => console.log(`vps-monitor on http://${HOST}:${PORT}`));
 // Hangatkan cache git di belakang layar supaya kunjungan pertama ke Projects tidak menunggu scan.
 refreshGitProjectsAsync().catch(() => {});
