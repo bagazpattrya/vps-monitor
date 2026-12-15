@@ -221,7 +221,7 @@ body.fullscreen-focus .container {
   min-height: calc(100vh - 65px);
   padding: 14px 20px 20px;
 }
-body.fullscreen-focus .chart-box {
+body.fullscreen-focus .chart-scroll {
   min-height: 380px;
 }
 
@@ -683,12 +683,26 @@ code {
 .card.c8 {
   justify-content: flex-start;
 }
-.chart-box {
+.chart-scroll {
   position: relative;
   flex: 1;
   width: 100%;
   min-height: 280px;
+  overflow-x: auto;
+  overflow-y: hidden;
 }
+/* Lebar .chart-box diatur JS (titik x 4px) supaya riwayat panjang bisa digeser kiri/kanan. */
+.chart-box {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  min-width: 100%;
+}
+.chart-legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 14px; margin-bottom: 6px; }
+.chart-legend button { display: inline-flex; align-items: center; gap: 6px; background: none; border: 0; padding: 2px 4px; color: var(--chart-tx); font-size: 11px; cursor: pointer; }
+.chart-legend button i { width: 11px; height: 11px; border-radius: 50%; border: 2px solid var(--c); box-sizing: border-box; }
+.chart-legend button.off { opacity: .4; text-decoration: line-through; }
 
 /* Git Projects */
 .git-list { display: flex; flex-direction: column; gap: 18px; }

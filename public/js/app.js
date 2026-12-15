@@ -1437,6 +1437,9 @@ document.addEventListener('themechange', () => {
 });
 
 let histTimes = [];
+let histShownLimit = 0;
+const HIST_PX_PER_POINT = 4;
+const HIST_MAX_WIDTH = 16000; // batas aman ukuran canvas browser (x devicePixelRatio)
 async function hist() {
   try {
     const d = await j(`/api/history?limit=${histLimit}`);
@@ -1474,6 +1477,11 @@ async function hist() {
       }
     ];
 
+    const sc = $('histScroll');
+    const wantW = Math.min(HIST_MAX_WIDTH, Math.max(sc.clientWidth, d.points.length * HIST_PX_PER_POINT));
+    const stickRight = histShownLimit !== histLimit || sc.scrollLeft + sc.clientWidth >= sc.scrollWidth - 8;
+    $('histBox').style.width = `${wantW}px`;
+    const xTicks = Math.max(8, Math.round(wantW / 110));
     if (!chart) {
       chart = new Chart($('hist'), {
         type: 'line',
@@ -1489,9 +1497,7 @@ async function hist() {
           },
           onHover: (e, _el, ch) => { e.native.target.style.cursor = 'pointer'; },
           plugins: {
-            legend: {
-              labels: { color: cssVar('--chart-tx'), boxWidth: 12, usePointStyle: true, font: { size: 11 } }
-            },
+            legend: { display: false, labels: { color: cssVar('--chart-tx') } }, // legenda HTML di #histLegend agar tidak ikut tergeser
             tooltip: {
               backgroundColor: cssVar('--bg-elev'),
               titleColor: cssVar('--tx'),
@@ -1505,7 +1511,7 @@ async function hist() {
           },
           scales: {
             x: {
-              ticks: { color: cssVar('--chart-tick'), maxTicksLimit: 8, font: { size: 11 } },
+              ticks: { color: cssVar('--chart-tick'), maxTicksLimit: xTicks, font: { size: 11 } },
               grid: { color: cssVar('--chart-grid') }
             },
             y: {
@@ -1517,13 +1523,32 @@ async function hist() {
           }
         }
       });
+      renderHistLegend();
     } else {
+      // dataset diganti tiap refresh: pertahankan dataset yang sedang disembunyikan lewat legenda
+      const hidden = chart.data.datasets.map((_, i) => !chart.isDatasetVisible(i));
       chart.data.labels = labels;
       chart.data.datasets = datasets;
+      chart.options.scales.x.ticks.maxTicksLimit = xTicks;
+      hidden.forEach((h, i) => { if (h) chart.setDatasetVisibility(i, false); });
       chart.update();
     }
+    histShownLimit = histLimit;
+    if (stickRight) sc.scrollLeft = sc.scrollWidth;
   } catch (e) {}
 }
+
+function renderHistLegend() {
+  $('histLegend').innerHTML = chart.data.datasets.map((ds, i) => `<button type="button" data-ds="${i}" style="--c:${ds.borderColor}"><i></i>${escHtml(ds.label)}</button>`).join('');
+}
+$('histLegend').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-ds]');
+  if (!b || !chart) return;
+  const i = parseInt(b.dataset.ds, 10);
+  chart.setDatasetVisibility(i, !chart.isDatasetVisible(i));
+  b.classList.toggle('off', !chart.isDatasetVisible(i));
+  chart.update();
+});
 
 // UI Events
 if ($('trafficRefresh')) $('trafficRefresh').addEventListener('click', () => traffic(true));
