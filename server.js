@@ -18,7 +18,7 @@ const traffic = require('./traffic');
 const trafficStats = require('./traffic-stats');
 const orchestrator = require('./orchestrator');
 const { setSpikeStatus } = require('./spikes');
-const { isSelfSpike, pickAppProcs, groupStatements, parseAccessLog, summarizeSpike, compactStatements } = require('./spike-context');
+const { isSelfSpike, pickAppProcs, splitStatements, mysqlCoverage, parseAccessLog, summarizeSpike, compactHeavy } = require('./spike-context');
 
 const PORT = parseInt(process.env.PORT || '3001', 10);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -646,9 +646,13 @@ async function captureSpikeContext(ep, rows, topProc) {
       source = 'processlist';
       if (isMysqlProc(topProc)) await captureSpikeQueries(ep).catch(() => {});
     }
+    // Hanya statement berat yang disimpan utuh; yang ringan (boilerplate WordPress, dsb.) cukup agregat + perkiraan cakupan CPU.
+    const split = statements ? splitStatements(statements) : null;
+    const mysqlRow = rows.find(isMysqlProc);
+    const coverage = split && mysqlRow ? mysqlCoverage(split.totalMs, mysqlRow.cpu, to - from) : null;
     ep.context = {
       at: to,
-      mysql: { source, statements: statements ? groupStatements(statements) : [] },
+      mysql: { source, statements: split ? split.heavy : [], hidden: split ? split.hidden : null, coverage },
       apps: pickAppProcs(rows),
       web: parseAccessLog(readAccessLogTail(), from, to),
     };
@@ -2235,7 +2239,7 @@ function sample() {
   });
   const pt = history[history.length - 1];
   const mysqlRow = lastProcSnapshot.rows.find(isMysqlProc);
-  if (mysqlRow && mysqlRow.cpu >= SAMPLE_QUERY_MIN_CPU) captureSampleQueries(pt).catch(() => {});
+  if (mysqlRow && mysqlRow.cpu >= SAMPLE_QUERY_MIN_CPU) captureSampleQueries(pt, mysqlRow.cpu).catch(() => {});
   if (history.length > MAX_POINTS) history = history.slice(-MAX_POINTS);
 }
 
@@ -2243,13 +2247,19 @@ function sample() {
 // "MySQL sedang mengerjakan apa". Hanya jalan bila mysqld >= SAMPLE_QUERY_MIN_CPU, satu spawn mysql per sampel.
 const SAMPLE_QUERY_MIN_CPU = 15;
 let sampleQueryBusy = false;
-async function captureSampleQueries(pt) {
+async function captureSampleQueries(pt, mysqlCpu) {
   if (sampleQueryBusy) return;
   sampleQueryBusy = true;
   try {
-    const rows = await readSpikeStatements(SAMPLE_INTERVAL_MS / 1000 + 1);
-    const q = rows && rows.length ? compactStatements(rows) : [];
-    if (q.length) pt.q = q;
+    const windowSec = SAMPLE_INTERVAL_MS / 1000 + 1;
+    const rows = await readSpikeStatements(windowSec);
+    if (!rows || !rows.length) return;
+    // Hanya statement berat (pt.q). Yang ringan cukup agregat (pt.qh) + perkiraan % CPU mysqld yang dijelaskan (pt.qc).
+    const r = compactHeavy(rows);
+    if (r.q.length) pt.q = r.q;
+    if (r.h) pt.qh = r.h;
+    const cov = mysqlCoverage(r.totalMs, mysqlCpu, windowSec * 1000);
+    if (cov) pt.qc = cov.pct;
   } finally {
     sampleQueryBusy = false;
   }
@@ -4726,7 +4736,7 @@ async function handleRequest(req, res) {
     if (!Number.isFinite(t)) return send(res, 400, JSON.stringify({ error: 'Bad request' }));
     const pt = history.reduce((best, x) => (!best || Math.abs(x.t - t) < Math.abs(best.t - t) ? x : best), null);
     const q = ((pt && pt.q) || []).filter((x) => !isHidden(session, [x.d, x.u, x.s]));
-    return send(res, 200, JSON.stringify({ t: pt ? pt.t : t, cpu: pt ? pt.cpu : null, top: (pt && pt.top) || [], b: (pt && pt.b) || null, sw: pt ? pt.sw : null, mem: pt ? pt.mem : null, q }));
+    return send(res, 200, JSON.stringify({ t: pt ? pt.t : t, cpu: pt ? pt.cpu : null, top: (pt && pt.top) || [], b: (pt && pt.b) || null, sw: pt ? pt.sw : null, mem: pt ? pt.mem : null, q, qh: (pt && pt.qh) || null, qc: pt && pt.qc != null ? pt.qc : null }));
   }
   if (p === '/api/activity/track' && req.method === 'POST') {
     let body;

@@ -68,6 +68,36 @@ function parseAccessLog(text, fromMs, toMs, limit = 10) {
     }));
 }
 
+// Ambang "berat". Statement ringan yang sangat sering (mis. boilerplate WordPress 5-20 ms) jangan sampai
+// menutupi penyebab sebenarnya. Statement tetap lolos bila SALAH SATU terpenuhi, apa pun databasenya:
+// satu eksekusi >= 50 ms, total >= 200 ms, atau memeriksa >= 10.000 rows.
+const HEAVY = { maxMs: 50, totalMs: 200, rows: 10000 };
+
+function isHeavyStatement(g) {
+  return g.maxMs >= HEAVY.maxMs || g.totalMs >= HEAVY.totalMs || g.rowsExamined >= HEAVY.rows;
+}
+
+// Pisahkan statement berat (diurut total waktu, maks `limit`) dari yang ringan (hanya dihitung agregatnya).
+function splitStatements(rows, limit = 15) {
+  const all = groupStatements(rows, Infinity);
+  const heavy = all.filter(isHeavyStatement);
+  const light = all.filter((g) => !isHeavyStatement(g));
+  const sum = (arr, k) => arr.reduce((a, g) => a + g[k], 0);
+  return {
+    heavy: heavy.slice(0, limit),
+    hidden: { groups: light.length, count: sum(light, 'count'), totalMs: Math.round(sum(light, 'totalMs')) },
+    totalMs: Math.round(sum(all, 'totalMs')),
+  };
+}
+
+// Perkiraan seberapa banyak CPU mysqld yang "dijelaskan" oleh query yang tertangkap. TIMER_WAIT adalah waktu jam dinding,
+// jadi ini perkiraan kasar (maks 100): angka rendah berarti penyebabnya kemungkinan bukan query (swap, I/O, query tak tertangkap).
+function mysqlCoverage(queryMs, cpuPct, windowMs) {
+  const cpuMs = ((Number(cpuPct) || 0) / 100) * (Number(windowMs) || 0);
+  if (!(cpuMs > 0)) return null;
+  return { pct: Math.min(100, Math.round((queryMs / cpuMs) * 100)), queryMs: Math.round(queryMs), cpuMs: Math.round(cpuMs) };
+}
+
 // Ringkasan dugaan penyebab dari data konteks: murni hitungan, tanpa AI.
 function summarizeSpike(ep) {
   const c = ep && !ep.self && ep.context;
@@ -82,6 +112,10 @@ function summarizeSpike(ep) {
     const user = [...new Set(st.filter((q) => (q.db || '-') === db).map((q) => q.user).filter(Boolean))].slice(0, 2).join(', ');
     out.push(`${Math.round((ms / total) * 100)}% waktu query berasal dari db ${db}${user ? ` (user ${user})` : ''}`);
   }
+  const cov = c.mysql && c.mysql.coverage;
+  if (cov && cov.pct < 10) out.unshift(`Query MySQL yang tertangkap hanya menjelaskan ~${cov.pct}% CPU mysqld: kemungkinan penyebabnya bukan query (cek swap/memori)`);
+  const hid = c.mysql && c.mysql.hidden;
+  if (hid && hid.count) out.push(`${hid.count} eksekusi query ringan (total ${hid.totalMs} ms) disembunyikan`);
   const noIdx = st.filter((q) => q.noIndex);
   if (noIdx.length) out.push(`${noIdx.length} statement tanpa index, ${noIdx.reduce((a, q) => a + q.rowsExamined, 0)} rows diperiksa`);
   const projects = [...new Set((c.apps || []).map((a) => a.project).filter(Boolean))];
@@ -92,8 +126,15 @@ function summarizeSpike(ep) {
 }
 
 // Ringkas statement per titik chart (disimpan di history.json, jadi harus kecil): 3 teratas, SQL 200 karakter.
+const compactOne = (q) => ({ u: q.user, d: q.db, n: q.count, ms: Math.round(q.totalMs), x: q.noIndex ? 1 : 0, s: q.sql.slice(0, 200) });
 function compactStatements(rows, limit = 3) {
-  return groupStatements(rows, limit).map((q) => ({ u: q.user, d: q.db, n: q.count, ms: Math.round(q.totalMs), x: q.noIndex ? 1 : 0, s: q.sql.slice(0, 200) }));
+  return groupStatements(rows, limit).map(compactOne);
 }
 
-module.exports = { compactStatements, isSelfSpike, pickAppProcs, groupStatements, parseAccessLog, summarizeSpike };
+// Versi per titik chart yang hanya menyimpan statement berat; yang ringan cukup agregat { n, ms } (+ totalMs untuk cakupan).
+function compactHeavy(rows, limit = 3) {
+  const { heavy, hidden, totalMs } = splitStatements(rows, limit);
+  return { q: heavy.map(compactOne), h: hidden.count ? { n: hidden.count, ms: hidden.totalMs } : null, totalMs };
+}
+
+module.exports = { compactStatements, compactHeavy, splitStatements, mysqlCoverage, isHeavyStatement, HEAVY, isSelfSpike, pickAppProcs, groupStatements, parseAccessLog, summarizeSpike };
