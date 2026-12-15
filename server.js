@@ -1276,6 +1276,38 @@ function parseLogText(text, source) {
   return out.slice(-LOG_MAX_ENTRIES_PER_SOURCE);
 }
 
+// Log micro-wa (server lain, lewat cloudflared): ditarik dari GET /api/logs?file=error dan digabung ke daftar error.
+// "Hapus" entry remote = disembunyikan lokal (id disimpan di data/microwa-dismissed.json); file log micro-wa tidak diubah.
+// shortcut: id dismissed tidak dipangkas, upgrade kalau file membesar.
+const MICROWA_DISMISSED_FILE = path.join(DATA_DIR, 'microwa-dismissed.json');
+let microwaDismissed = new Set();
+try { microwaDismissed = new Set(JSON.parse(fs.readFileSync(MICROWA_DISMISSED_FILE, 'utf8'))); } catch {}
+const MICROWA_SOURCE = { id: 'remote:micro-wa', project: 'Micro WA', source: 'error.log (remote)', system: false };
+let microwaCache = { time: 0, entries: [], bytes: 0 };
+async function refreshMicrowaLogs() {
+  const base = String(process.env.MICROWA_URL || '').trim().replace(/\/+$/, '');
+  const key = String(process.env.MICROWA_API_KEY || '').trim();
+  if (!base || !key) return;
+  try {
+    const r = await fetch(base + '/api/logs?file=error&hideHttp=1&limit=300', { headers: { 'x-api-key': key }, signal: AbortSignal.timeout(8000) });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const j = await r.json();
+    const now = Date.now();
+    const entries = (j.logs || []).map((l, i) => {
+      const detail = JSON.stringify({ ...l.meta, timestamp: l.timestamp }, null, 2);
+      const e = makeLogEntry(l.level, l.timestamp, l.message, l.message + '\n' + detail, MICROWA_SOURCE, now, i);
+      if (e) e.raw = JSON.stringify(l);
+      return e;
+    }).filter(Boolean);
+    microwaCache = { time: now, entries: entries.filter((e) => !microwaDismissed.has(errorEntryId(e))), bytes: j.fileSize || 0 };
+    errorLogsCache = { time: 0, data: null };
+  } catch (e) {
+    console.error('[errors] tarik log micro-wa gagal:', e.message || e);
+  }
+}
+setInterval(refreshMicrowaLogs, 60_000).unref();
+refreshMicrowaLogs();
+
 function collectErrorLogs(force = false) {
   const now = Date.now();
   if (!force && errorLogsCache.data && now - errorLogsCache.time < LOG_CACHE_MS) return errorLogsCache.data;
@@ -1294,6 +1326,10 @@ function collectErrorLogs(force = false) {
     for (const e of hit.entries) entries.push(e);
   }
   logParseCache = nextParsed;
+  if (microwaCache.entries.length) {
+    sources.push({ ...MICROWA_SOURCE, bytes: microwaCache.bytes, mtime: microwaCache.entries[0].t });
+    entries.push(...microwaCache.entries);
+  }
   entries.sort((a, b) => b.t - a.t);
 
   const data = {
@@ -1412,6 +1448,7 @@ function deleteErrorEntries(ids, session) {
   for (const e of data.entries) {
     const id = errorEntryId(e);
     if (!wanted.has(id) || isHidden(session, [e.project, e.source, e.message, e.detail])) continue;
+    if (e.sourceId === MICROWA_SOURCE.id) { microwaDismissed.add(id); result.deleted++; continue; }
     if (!byId.has(e.sourceId)) continue;
     if (!targets.has(e.sourceId)) targets.set(e.sourceId, new Set());
     targets.get(e.sourceId).add(id);
@@ -1443,6 +1480,11 @@ function deleteErrorEntries(ids, session) {
         error: e.code === 'EACCES' || e.code === 'EPERM' ? 'permission denied' : (e.message || 'failed'),
       });
     }
+  }
+  if (result.deleted && microwaDismissed.size) {
+    microwaCache.entries = microwaCache.entries.filter((e) => !microwaDismissed.has(errorEntryId(e)));
+    try { fs.writeFileSync(MICROWA_DISMISSED_FILE, JSON.stringify([...microwaDismissed])); }
+    catch (e) { result.failed.push({ source: MICROWA_SOURCE.source, error: 'gagal simpan daftar sembunyi: ' + e.message }); }
   }
   errorLogsCache = { time: 0, data: null };
   return result;
