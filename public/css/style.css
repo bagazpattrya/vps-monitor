@@ -1435,3 +1435,11 @@ body:has(.modal-backdrop.open) .wo-fab { display: none; } /* sembunyi saat drawe
 .hq-line { font-size: 12px; margin-bottom: 4px; }
 .hq-sql { font-family: var(--font-mono); font-size: 11px; line-height: 1.5; word-break: break-word; cursor: pointer; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .hq-sql.open { display: block; }
+
+/* Traffic per domain: kotak tabel sekunder (tanpa margin negatif .table-wrap supaya tidak menimpa kolom sebelah) */
+.ts-box { min-width: 0; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.ts-box th:first-child, .ts-box td:first-child { max-width: 0; width: 100%; }
+.ts-clip { display: block; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ts-box .ts-clip { max-width: none; }
+#tsChart svg { display: block; width: 100%; height: 130px; }
+.ts-axis { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--mut); margin-top: 4px; }

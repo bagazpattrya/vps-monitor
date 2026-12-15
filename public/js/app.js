@@ -1112,8 +1112,61 @@ function visitorBadge(v) {
   return `<span class="pill ${cls}" title="${escHtml(v || '')}">${escHtml(VISITOR_LABEL[v] || v || '?')}</span>`;
 }
 
+// ---- Traffic per domain (data dari /api/traffic/stats, log nginx traffic-vhost.log) ----
+let tsRange = '1h';
+let tsHost = '';
+function tsChartSvg(series, stepMs) {
+  const W = 800, H = 130;
+  if (!series.length) return '<div style="color:var(--mut);font-size:12px;padding:40px 0;text-align:center">Belum ada data</div>';
+  const max = Math.max(1, ...series.map((p) => p.total));
+  const bw = W / series.length;
+  const clock = (ms) => new Date(ms).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+  const bars = series.map((p, i) => {
+    const x = i * bw, w = Math.max(1, bw - 1);
+    const hOk = (Math.max(0, p.total - p.s4 - p.s5) / max) * H, hWarn = (p.s4 / max) * H, hErr = (p.s5 / max) * H;
+    let y = H;
+    const seg = (hh, c) => { if (hh <= 0) return ''; y -= hh; return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${hh.toFixed(1)}" fill="${c}"/>`; };
+    return `<g><title>${clock(p.t)} WIB: ${p.total} req (4xx ${p.s4}, 5xx ${p.s5})</title>${seg(hOk, '#06b6d4')}${seg(hWarn, '#f59e0b')}${seg(hErr, '#ef4444')}<rect x="${x.toFixed(1)}" y="0" width="${w.toFixed(1)}" height="${H}" fill="transparent"/></g>`;
+  }).join('');
+  const unit = stepMs >= 3600e3 ? 'jam' : Math.round(stepMs / 60000) + ' mnt';
+  // Label di HTML (bukan <text> SVG) karena preserveAspectRatio="none" akan meregangkan teks.
+  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Request per interval">${bars}</svg>
+    <div class="ts-axis"><span>${clock(series[0].t)}</span><span>maks ${max} req / ${unit}</span><span>${clock(series[series.length - 1].t)}</span></div>`;
+}
+async function trafficStats() {
+  if (!isAdmin || !$('tsCard')) return;
+  try {
+    const d = await j('/api/traffic/stats?range=' + tsRange + (tsHost ? '&host=' + encodeURIComponent(tsHost) : ''));
+    const t = d.totals || {};
+    $('tsTotal').textContent = (t.total || 0).toLocaleString('id-ID');
+    $('tsMeta').innerHTML = `${escHtml(d.host || 'semua domain')} · ${t.perMin ?? 0} req/menit · rata-rata ${t.avgMs || 0} ms · ${fmtBytes(t.bytes || 0)} keluar · 4xx ${t.s4 || 0} / 5xx ${t.s5 || 0}` +
+      (d.peak && d.peak.n ? ` · puncak ${d.peak.n} req pada ${new Date(d.peak.t).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}` : '') +
+      ' · <span style="color:#06b6d4">■</span> 2xx/3xx <span style="color:#f59e0b">■</span> 4xx <span style="color:#ef4444">■</span> 5xx';
+    $('tsChart').innerHTML = tsChartSvg(d.series || [], d.stepMs || 60000);
+    const sel = $('tsHost');
+    const opts = ['<option value="">Semua domain</option>'].concat((d.domains || []).map((x) => `<option value="${escHtml(x.host)}"${x.host === tsHost ? ' selected' : ''}>${escHtml(x.host)}</option>`));
+    if (sel.dataset.sig !== opts.join('')) { sel.innerHTML = opts.join(''); sel.dataset.sig = opts.join(''); }
+    $('tsDomains').innerHTML = (d.domains || []).map((x) => `<tr style="cursor:pointer" data-host="${escHtml(x.host)}">
+      <td>${escHtml(x.host)}</td><td>${x.n.toLocaleString('id-ID')}</td><td>${x.share}%</td><td>${x.s4}</td><td>${x.s5}</td><td>${x.avgMs} ms</td>
+      <td><span class="ts-clip" title="${escHtml(x.topPath ? x.topPath.path : '')}">${x.topPath ? escHtml(x.topPath.path) + ' (' + x.topPath.n + ')' : '—'}</span></td></tr>`).join('')
+      || '<tr><td colspan="7" style="color:var(--mut)">Belum ada request tercatat</td></tr>';
+    $('tsPaths').innerHTML = (d.paths || []).map((x) => `<tr><td><span class="ts-clip" title="${escHtml(x.path)}">${escHtml(x.path)}</span></td><td>${x.n.toLocaleString('id-ID')}</td></tr>`).join('')
+      || '<tr><td colspan="2" style="color:var(--mut)">—</td></tr>';
+    $('tsIps').innerHTML = d.ips ? d.ips.map((x) => `<tr><td>${escHtml(x.ip)}</td><td>${x.n}</td></tr>`).join('') || '<tr><td colspan="2" style="color:var(--mut)">—</td></tr>'
+      : '<tr><td colspan="2" style="color:var(--mut)">IP hanya tampil saat "Semua domain"</td></tr>';
+  } catch (e) {}
+}
+document.addEventListener('click', (e) => {
+  const tab = e.target.closest && e.target.closest('#tsRange .tab');
+  if (tab) { tsRange = tab.dataset.r; document.querySelectorAll('#tsRange .tab').forEach((b) => b.classList.toggle('active', b === tab)); trafficStats(); return; }
+  const row = e.target.closest && e.target.closest('#tsDomains tr[data-host]');
+  if (row) { tsHost = row.dataset.host; $('tsHost').value = tsHost; trafficStats(); }
+});
+document.addEventListener('change', (e) => { if (e.target && e.target.id === 'tsHost') { tsHost = e.target.value; trafficStats(); } });
+
 async function traffic(force = false) {
   if (!isAdmin) return;
+  trafficStats();
   try {
     const d = await j('/api/traffic' + (force ? '?force=1' : ''));
     rawTraffic = d || {};
