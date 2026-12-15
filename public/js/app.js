@@ -1116,26 +1116,22 @@ function visitorBadge(v) {
 let tsRange = '1h';
 let tsHost = '';
 function tsChartSvg(series, stepMs) {
-  const W = 800, H = 150, pad = 4;
+  const W = 800, H = 130;
   if (!series.length) return '<div style="color:var(--mut);font-size:12px;padding:40px 0;text-align:center">Belum ada data</div>';
   const max = Math.max(1, ...series.map((p) => p.total));
-  const bw = (W - pad * 2) / series.length;
+  const bw = W / series.length;
+  const clock = (ms) => new Date(ms).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
   const bars = series.map((p, i) => {
-    const x = pad + i * bw, h2 = (p.total / max) * (H - 18), ok = Math.max(0, p.total - p.s4 - p.s5);
-    const hOk = (ok / max) * (H - 18), hWarn = (p.s4 / max) * (H - 18), hErr = (p.s5 / max) * (H - 18);
-    const t = new Date(p.t).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
-    const w = Math.max(1, bw - 1);
-    let y = H - 14;
+    const x = i * bw, w = Math.max(1, bw - 1);
+    const hOk = (Math.max(0, p.total - p.s4 - p.s5) / max) * H, hWarn = (p.s4 / max) * H, hErr = (p.s5 / max) * H;
+    let y = H;
     const seg = (hh, c) => { if (hh <= 0) return ''; y -= hh; return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${hh.toFixed(1)}" fill="${c}"/>`; };
-    return `<g><title>${t} WIB: ${p.total} req (4xx ${p.s4}, 5xx ${p.s5})</title>${seg(hOk, '#06b6d4')}${seg(hWarn, '#f59e0b')}${seg(hErr, '#ef4444')}<rect x="${x.toFixed(1)}" y="0" width="${w.toFixed(1)}" height="${H}" fill="transparent"/></g>`;
+    return `<g><title>${clock(p.t)} WIB: ${p.total} req (4xx ${p.s4}, 5xx ${p.s5})</title>${seg(hOk, '#06b6d4')}${seg(hWarn, '#f59e0b')}${seg(hErr, '#ef4444')}<rect x="${x.toFixed(1)}" y="0" width="${w.toFixed(1)}" height="${H}" fill="transparent"/></g>`;
   }).join('');
-  const lbl = (p) => new Date(p.t).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
-  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" width="100%" height="100%" role="img" aria-label="Request per interval">
-    ${bars}
-    <text x="${pad}" y="${H - 2}" font-size="10" fill="currentColor" opacity=".6">${lbl(series[0])}</text>
-    <text x="${W - pad}" y="${H - 2}" font-size="10" fill="currentColor" opacity=".6" text-anchor="end">${lbl(series[series.length - 1])}</text>
-    <text x="${pad}" y="10" font-size="10" fill="currentColor" opacity=".6">maks ${max}/${stepMs >= 3600e3 ? 'jam' : Math.round(stepMs / 60000) + ' mnt'}</text>
-  </svg>`;
+  const unit = stepMs >= 3600e3 ? 'jam' : Math.round(stepMs / 60000) + ' mnt';
+  // Label di HTML (bukan <text> SVG) karena preserveAspectRatio="none" akan meregangkan teks.
+  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Request per interval">${bars}</svg>
+    <div class="ts-axis"><span>${clock(series[0].t)}</span><span>maks ${max} req / ${unit}</span><span>${clock(series[series.length - 1].t)}</span></div>`;
 }
 async function trafficStats() {
   if (!isAdmin || !$('tsCard')) return;
@@ -1152,9 +1148,9 @@ async function trafficStats() {
     if (sel.dataset.sig !== opts.join('')) { sel.innerHTML = opts.join(''); sel.dataset.sig = opts.join(''); }
     $('tsDomains').innerHTML = (d.domains || []).map((x) => `<tr style="cursor:pointer" data-host="${escHtml(x.host)}">
       <td>${escHtml(x.host)}</td><td>${x.n.toLocaleString('id-ID')}</td><td>${x.share}%</td><td>${x.s4}</td><td>${x.s5}</td><td>${x.avgMs} ms</td>
-      <td style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escHtml(x.topPath ? x.topPath.path : '')}">${x.topPath ? escHtml(x.topPath.path) + ' (' + x.topPath.n + ')' : '—'}</td></tr>`).join('')
+      <td><span class="ts-clip" title="${escHtml(x.topPath ? x.topPath.path : '')}">${x.topPath ? escHtml(x.topPath.path) + ' (' + x.topPath.n + ')' : '—'}</span></td></tr>`).join('')
       || '<tr><td colspan="7" style="color:var(--mut)">Belum ada request tercatat</td></tr>';
-    $('tsPaths').innerHTML = (d.paths || []).map((x) => `<tr><td style="word-break:break-all">${escHtml(x.path)}</td><td>${x.n.toLocaleString('id-ID')}</td></tr>`).join('')
+    $('tsPaths').innerHTML = (d.paths || []).map((x) => `<tr><td><span class="ts-clip" title="${escHtml(x.path)}">${escHtml(x.path)}</span></td><td>${x.n.toLocaleString('id-ID')}</td></tr>`).join('')
       || '<tr><td colspan="2" style="color:var(--mut)">—</td></tr>';
     $('tsIps').innerHTML = d.ips ? d.ips.map((x) => `<tr><td>${escHtml(x.ip)}</td><td>${x.n}</td></tr>`).join('') || '<tr><td colspan="2" style="color:var(--mut)">—</td></tr>'
       : '<tr><td colspan="2" style="color:var(--mut)">IP hanya tampil saat "Semua domain"</td></tr>';
