@@ -92,6 +92,9 @@ function splitStatements(rows, limit = 15) {
 
 // Perkiraan seberapa banyak CPU mysqld yang "dijelaskan" oleh query yang tertangkap. TIMER_WAIT adalah waktu jam dinding,
 // jadi ini perkiraan kasar (maks 100): angka rendah berarti penyebabnya kemungkinan bukan query (swap, I/O, query tak tertangkap).
+// Di bawah ambang ini, query tertangkap dianggap bukan penjelasan utama CPU mysqld (nilai sama dipakai di public/js/app.js).
+const LOW_COVERAGE_PCT = 25;
+
 function mysqlCoverage(queryMs, cpuPct, windowMs) {
   const cpuMs = ((Number(cpuPct) || 0) / 100) * (Number(windowMs) || 0);
   if (!(cpuMs > 0)) return null;
@@ -113,7 +116,7 @@ function summarizeSpike(ep) {
     out.push(`${Math.round((ms / total) * 100)}% waktu query berasal dari db ${db}${user ? ` (user ${user})` : ''}`);
   }
   const cov = c.mysql && c.mysql.coverage;
-  if (cov && cov.pct < 10) out.unshift(`Query MySQL yang tertangkap hanya menjelaskan ~${cov.pct}% CPU mysqld: kemungkinan penyebabnya bukan query (cek swap/memori)`);
+  if (cov && cov.pct < LOW_COVERAGE_PCT) out.unshift(`Query MySQL yang tertangkap hanya menjelaskan ~${cov.pct}% CPU mysqld: kemungkinan penyebabnya bukan query (cek swap/memori)`);
   const hid = c.mysql && c.mysql.hidden;
   if (hid && hid.count) out.push(`${hid.count} eksekusi query ringan (total ${hid.totalMs} ms) disembunyikan`);
   const noIdx = st.filter((q) => q.noIndex);
@@ -137,4 +140,4 @@ function compactHeavy(rows, limit = 3) {
   return { q: heavy.map(compactOne), h: hidden.count ? { n: hidden.count, ms: hidden.totalMs } : null, totalMs };
 }
 
-module.exports = { compactStatements, compactHeavy, splitStatements, mysqlCoverage, isHeavyStatement, HEAVY, isSelfSpike, pickAppProcs, groupStatements, parseAccessLog, summarizeSpike };
+module.exports = { compactStatements, compactHeavy, splitStatements, mysqlCoverage, isHeavyStatement, HEAVY, LOW_COVERAGE_PCT, isSelfSpike, pickAppProcs, groupStatements, parseAccessLog, summarizeSpike };

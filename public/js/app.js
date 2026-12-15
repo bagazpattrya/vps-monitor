@@ -939,7 +939,7 @@ function spikeTabBody(s, tab) {
     }
     const my = c.mysql || {};
     const cov = my.coverage, hid = my.hidden;
-    const note = (cov ? `<div class="spike-note"${cov.pct < 10 ? ' style="color:var(--warn,#f59e0b)"' : ''}>Query yang tertangkap menjelaskan ~${cov.pct}% CPU mysqld${cov.pct < 10 ? ': kemungkinan penyebab bukan query (cek swap/memori).' : '.'}</div>` : '')
+    const note = (cov ? `<div class="spike-note"${cov.pct < 25 ? ' style="color:var(--warn,#f59e0b)"' : ''}>Query yang tertangkap menjelaskan ~${cov.pct}% CPU mysqld${cov.pct < 25 ? ': kemungkinan penyebab bukan query (cek swap/memori).' : '.'}</div>` : '')
       + (hid && hid.count ? `<div class="spike-note">${hid.count} eksekusi query ringan (total ${escHtml(fmtMs(hid.totalMs))}) disembunyikan. Yang ditampilkan hanya statement berat (&ge; 50 ms per eksekusi, &ge; 200 ms total, atau &ge; 10.000 rows).</div>` : '');
     return note + spikeTable(['Total', 'Jumlah', 'Maks', 'User@host/db', 'Rows', 'SQL (klik untuk memperluas)'],
       st.map((q) => `<tr class="${q.noIndex ? 'proc-row-spike' : ''}"><td><strong>${escHtml(fmtMs(q.totalMs))}</strong></td><td>${q.count}x</td><td>${escHtml(fmtMs(q.maxMs))}</td><td>${escHtml(`${q.user || '-'}@${q.host || '-'}/${q.db || '-'}`)}</td><td>${q.rowsExamined}${q.noIndex ? ' <span class="pill down">no index</span>' : ''}</td><td class="sql-cell" title="Klik untuk memperluas">${escHtml(q.sql)}</td></tr>`),
@@ -3693,7 +3693,8 @@ function histQueriesHtml(d) {
   const mysqlBusy = (d.top || []).some((x) => /^mysqld|^mariadbd/.test(x.n));
   const head = '<h4 class="hq-title">MySQL saat itu</h4>';
   const qh = d.qh;
-  const lowCov = d.qc != null && d.qc < 10;
+  const LOW_COV = 25; // sama dengan LOW_COVERAGE_PCT di spike-context.js
+  const lowCov = d.qc != null && d.qc < LOW_COV;
   const memHint = d.sw != null && d.sw >= 90 ? ` Swap ${d.sw}%: cek tekanan memori.` : '';
   const covHtml = d.qc != null
     ? `<div class="hq-note"${lowCov ? ' style="color:var(--warn,#f59e0b)"' : ''}>Query yang tertangkap menjelaskan ~${d.qc}% CPU mysqld${lowCov ? ': kemungkinan penyebab CPU bukan query.' + memHint : '.'}</div>`

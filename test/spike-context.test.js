@@ -187,6 +187,11 @@ test('summarizeSpike: cakupan rendah diletakkan paling atas dan menyarankan cek 
   const out = summarizeSpike(ep);
   assert.match(out[0], /hanya menjelaskan ~1% CPU mysqld.*swap\/memori/);
   assert.ok(out.some((l) => /134 eksekusi query ringan \(total 458 ms\) disembunyikan/.test(l)));
+  // 11% (kasus nyata) tetap diperingatkan; batas 25%
+  ep.context.mysql.coverage = { pct: 11, queryMs: 660, cpuMs: 6000 };
+  assert.match(summarizeSpike(ep)[0], /hanya menjelaskan ~11%/);
+  ep.context.mysql.coverage = { pct: 25, queryMs: 1500, cpuMs: 6000 };
+  assert.ok(!summarizeSpike(ep).some((l) => /hanya menjelaskan/.test(l)));
   // cakupan tinggi -> tidak ada peringatan
   ep.context.mysql.coverage = { pct: 80, queryMs: 4800, cpuMs: 6000 };
   assert.ok(!summarizeSpike(ep).some((l) => /hanya menjelaskan/.test(l)));
