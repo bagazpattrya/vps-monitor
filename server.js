@@ -1316,7 +1316,37 @@ refreshMicrowaLogs();
 // Cek up/down micro-wa: GET /health tiap 60 detik, riwayat 24 jam di memori.
 // shortcut: riwayat hilang saat monitor restart, upgrade kalau perlu uptime jangka panjang.
 const MICROWA_HISTORY_MAX = 1440;
-const microwaHealth = { history: [], since: 0, up: null };
+const microwaHealth = { history: [], since: 0, up: null, alerted: false };
+
+// Alert Telegram (format sama dengan ping-monitor micro-wa). Down baru dikirim setelah 2 cek gagal berturut-turut
+// supaya satu kegagalan sesaat tidak bikin alarm palsu; kalau kirim gagal, dicoba lagi di cek berikutnya.
+async function sendTelegram(text) {
+  const token = String(process.env.TELEGRAM_BOT_TOKEN || '').trim();
+  const chats = String(process.env.TELEGRAM_CHAT_ID || '').split(',').map((x) => x.trim()).filter(Boolean);
+  if (!token || !chats.length) return false;
+  let any = false;
+  for (const chat_id of chats) {
+    try {
+      const r = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chat_id, text, parse_mode: 'HTML', disable_web_page_preview: true }),
+        signal: AbortSignal.timeout(8000),
+      });
+      if ((await r.json()).ok) any = true;
+    } catch (e) { console.error('[microwa] telegram gagal:', e.message || e); }
+  }
+  return any;
+}
+const tgEsc = (x) => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+async function microwaAlert(base, rec) {
+  const h = microwaHealth, last2 = h.history.slice(-2);
+  const when = new Date(rec.t).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' }) + ' WIB';
+  if (!rec.ok && !h.alerted && last2.length === 2 && last2.every((r) => !r.ok)) {
+    h.alerted = await sendTelegram(`🔴 <b>MICRO WA DOWN!</b>\n\n<b>URL:</b> ${tgEsc(base)}\n<b>Error:</b> ${tgEsc(rec.error || 'Unknown error')}\n<b>Time:</b> ${when}`);
+  } else if (rec.ok && h.alerted) {
+    if (await sendTelegram(`🟢 <b>MICRO WA RECOVERED</b>\n\n<b>URL:</b> ${tgEsc(base)}\n<b>Response Time:</b> ${rec.ms} ms\n<b>Time:</b> ${when}`)) h.alerted = false;
+  }
+}
 async function probeMicrowa() {
   const base = String(process.env.MICROWA_URL || '').trim().replace(/\/+$/, '');
   if (!base) return;
@@ -1334,6 +1364,7 @@ async function probeMicrowa() {
   h.up = ok;
   h.history.push(rec);
   if (h.history.length > MICROWA_HISTORY_MAX) h.history.shift();
+  await microwaAlert(base, rec);
 }
 function microwaStatus() {
   const base = String(process.env.MICROWA_URL || '').trim();
