@@ -2117,8 +2117,9 @@ async function syncProjectDb(pr, sp, targetDb, sourceDb, targetUser, opts = {}) 
 
 function pullGitProject(targetPath) {
   return new Promise((resolve) => {
-    const list = getGitProjects();
-    const match = list.find((p) => p.path === targetPath);
+    // Cache boleh basi untuk cek whitelist: scan penuh sinkron bisa >20 detik (504). Scan hanya bila repo belum ada di cache.
+    const same = (p) => p.path === targetPath;
+    const match = gitCache.projects.find(same) || getGitProjects(true).find(same);
     if (!match) return resolve({ ok: false, error: 'Project not in verified whitelist' });
     // Run git as dir owner so private https (credential.store) and ssh keys work.
     // App runs as root (for unix_chkpwd) but root has no git credentials.
