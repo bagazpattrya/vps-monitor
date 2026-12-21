@@ -1873,6 +1873,8 @@ async function gitProjects(fresh = false) {
 }
 
 // ---- Update berjalan sebagai job di server (antrian); browser hanya membaca statusnya. ----
+const GIT_OUTLINE_MS = 5000;
+let gitOutlineTimer = null;
 let gitJobsState = {};       // relPath -> job (ringkas, tanpa output)
 const gitJobWaiters = new Map(); // relPath -> [resolve]
 let gitJobsTimer = null;
@@ -1890,8 +1892,11 @@ function applyGitJobs() {
     if (!prog && info) { prog = document.createElement('div'); prog.className = 'git-prog'; info.appendChild(prog); }
     const active = gitJobActive(job);
     card.classList.toggle('pulling', active);
-    card.classList.toggle('pull-ok', job.state === 'done');
-    card.classList.toggle('pull-err', job.state === 'error');
+    // Outline hijau/merah hanya sebentar setelah selesai; setelah itu kartu kembali normal (teks log tetap ada).
+    const recent = !active && job.endedAt && Date.now() - job.endedAt < GIT_OUTLINE_MS;
+    if (recent) gitOutlineTimer = gitOutlineTimer || setTimeout(() => { gitOutlineTimer = null; applyGitJobs(); }, GIT_OUTLINE_MS + 100);
+    card.classList.toggle('pull-ok', !!recent && job.state === 'done');
+    card.classList.toggle('pull-err', !!recent && job.state === 'error');
     if (btn) {
       btn.disabled = active;
       btn.textContent = job.state === 'queued' ? 'Antri…' : job.state === 'running' ? 'Updating…' : '↻ Update';
