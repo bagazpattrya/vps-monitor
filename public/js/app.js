@@ -1843,7 +1843,7 @@ function gitSkeletonHtml() {
   return `<div class="git-skel" aria-busy="true" aria-label="Scanning repositories">${group}<div class="git-skel-note"><span class="dots"><i></i><i></i><i></i></span>Scanning for git repositories…</div></div>`;
 }
 
-let gitPollTimer = null, gitPollTries = 0;
+let gitPollTimer = null, gitPollTries = 0, gitLoadRetries = 0;
 async function gitProjects(fresh = false) {
   const list = $('gitList'), btn = $('gitRefresh');
   if (btn) btn.classList.add('is-loading');
@@ -1859,8 +1859,13 @@ async function gitProjects(fresh = false) {
     fillGitProjFilter();
     scanRootDir = d.scanRoot || '';
     renderGitProjects();
+    gitLoadRetries = 0;
   } catch (e) {
-    $('gitList').innerHTML = '<span style="color:var(--bad);font-size:12px">Failed loading git projects</span>';
+    // Server bisa sedang restart (mis. setelah update diri sendiri): coba lagi otomatis, jangan berhenti di error.
+    const retry = gitLoadRetries++ < 8 && currentView() === 'git';
+    console.error('[git] gagal memuat/menggambar daftar', e);
+    $('gitList').innerHTML = `<span style="color:var(--bad);font-size:12px">Failed loading git projects: ${escHtml(String((e && e.message) || e))}${retry ? ' — mencoba lagi…' : ''}</span>`;
+    if (retry) setTimeout(() => { if (currentView() === 'git') gitProjects(); }, 2500);
   } finally {
     list.classList.remove('is-refreshing');
     if (btn) btn.classList.remove('is-loading');
@@ -1914,7 +1919,8 @@ async function gitJobsPoll() {
     applyGitJobs();
     for (const [rel, list] of gitJobWaiters) {
       const job = gitJobsState[rel];
-      if (job && !gitJobActive(job)) { gitJobWaiters.delete(rel); list.forEach(f => f(job)); }
+      // Job hilang dari server = server restart (mis. update diri sendiri); jangan menunggu selamanya.
+      if (!job || !gitJobActive(job)) { gitJobWaiters.delete(rel); list.forEach(f => f(job || null)); }
     }
   }
   const anyActive = Object.values(gitJobsState).some(gitJobActive);
@@ -1938,8 +1944,9 @@ async function doPull(relPath) {
     const done = new Promise(r => { gitJobWaiters.set(relPath, [...(gitJobWaiters.get(relPath) || []), r]); });
     gitJobsPoll();
     await done;
-    let full = {};
-    try { full = (await j('/api/git/jobs?rel=' + encodeURIComponent(relPath))).job || {}; } catch {}
+    let full = null;
+    try { full = (await j('/api/git/jobs?rel=' + encodeURIComponent(relPath))).job || null; } catch {}
+    if (!full) return { relPath, ok: true, output: 'Status job hilang (server restart saat update, mis. update diri sendiri). Cek hasilnya di daftar repo.' };
     return { relPath, ok: !!full.ok, output: full.output || full.error || 'Done' };
   } catch (err) {
     return { relPath, ok: false, output: err.message };
