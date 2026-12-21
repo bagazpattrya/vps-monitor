@@ -1842,14 +1842,19 @@ function gitSkeletonHtml() {
   return `<div class="git-skel" aria-busy="true" aria-label="Scanning repositories">${group}<div class="git-skel-note"><span class="dots"><i></i><i></i><i></i></span>Scanning for git repositories…</div></div>`;
 }
 
-async function gitProjects() {
+let gitPollTimer = null, gitPollTries = 0;
+async function gitProjects(fresh = false) {
   const list = $('gitList'), btn = $('gitRefresh');
   if (btn) btn.classList.add('is-loading');
   if (!rawGitProjects.length) list.innerHTML = gitSkeletonHtml();
   else list.classList.add('is-refreshing'); // data lama tetap tampil, redup, sampai scan selesai
   try {
-    const d = await j('/api/git/projects');
+    const d = await j('/api/git/projects' + (fresh ? '?fresh=1' : ''));
     rawGitProjects = d.projects || [];
+    // Server masih scan di belakang -> ambil ulang tiap 1 dtk (maks 30x) sampai selesai.
+    clearTimeout(gitPollTimer);
+    if (d.refreshing && gitPollTries++ < 30) gitPollTimer = setTimeout(() => { if (currentView() === 'git') gitProjects(); }, 1000);
+    else gitPollTries = 0;
     fillGitProjFilter();
     scanRootDir = d.scanRoot || '';
     renderGitProjects();
@@ -2424,8 +2429,8 @@ function navigateView(name, refresh = true) {
     }
     if (view === 'storage') storage();
     if (view === 'workers') workers();
-    // Scan git otomatis hanya saat pertama masuk; selanjutnya manual (tombol Scan Repos).
-    if (view === 'git' && !rawGitProjects.length) gitProjects();
+    // Tampil dari cache server dulu; server me-refresh di belakang bila basi, jadi ambil ulang sekali setelah 6 dtk.
+    if (view === 'git') gitProjects();
     if (view === 'processes') { procs(); mysqlQueries(); }
     if (view === 'traffic') traffic();
     if (view === 'backups') backups();
@@ -3257,7 +3262,7 @@ $('gitProjFilter').addEventListener('change', () => { try { localStorage.setItem
 $('gitRefresh').addEventListener('click', () => {
   if ($('gitRefresh').classList.contains('is-loading')) return;
   rawGitProjects = [];
-  gitProjects();
+  gitProjects(true);
 });
 
 $('gitBatchPull').addEventListener('click', doBatchPull);

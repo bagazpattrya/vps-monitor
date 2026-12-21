@@ -1796,7 +1796,26 @@ function getGitProjects(force = false) {
 const GIT_SCAN_CONCURRENCY = 4;
 let gitRefreshing = null;
 
-async function scanGitRepoAsync(d) {
+// Tanda perubahan repo (mtime HEAD/index/FETCH_HEAD). Sama dengan scan terakhir -> pakai hasil lama tanpa menjalankan git.
+// shortcut: perubahan file tracked yang belum di-add tidak mengubah mtime ini, jadi `dirty` bisa basi; paksa scan penuh tiap 5 menit.
+const GIT_SIG_MAX_AGE = 300_000;
+const gitSigs = new Map(); // path -> { sig, at }
+function gitSignature(d) {
+  try {
+    return ['HEAD', 'index', 'FETCH_HEAD'].map((f) => { try { return fs.statSync(path.join(d, '.git', f)).mtimeMs; } catch { return 0; } }).join('|');
+  } catch { return null; }
+}
+
+async function scanGitRepoAsync(d, prev) {
+  const sig = gitSignature(d);
+  const known = gitSigs.get(d);
+  if (prev && sig && known && known.sig === sig && Date.now() - known.at < GIT_SIG_MAX_AGE) return prev;
+  const r = await scanGitRepoFull(d);
+  if (sig) gitSigs.set(d, { sig, at: Date.now() });
+  return r;
+}
+
+async function scanGitRepoFull(d) {
   const rel = path.relative(SCAN_ROOT, d);
   const name = path.basename(d);
   const parts = rel.split(path.sep);
@@ -1835,12 +1854,13 @@ function refreshGitProjectsAsync() {
   gitRefreshing = (async () => {
     try {
       const dirs = scanGitDirs(SCAN_ROOT, 6);
+      const prevBy = new Map(gitCache.projects.map((x) => [x.path, x]));
       const out = new Array(dirs.length);
       let next = 0;
       const worker = async () => {
         while (next < dirs.length) {
           const i = next++;
-          try { out[i] = await scanGitRepoAsync(dirs[i]); } catch { out[i] = null; }
+          try { out[i] = await scanGitRepoAsync(dirs[i], prevBy.get(dirs[i])); } catch { out[i] = null; }
         }
       };
       await Promise.all(Array.from({ length: Math.min(GIT_SCAN_CONCURRENCY, dirs.length) }, worker));
@@ -5106,10 +5126,12 @@ async function handleRequest(req, res) {
   }
   if (p === '/api/git/projects') {
     if (!session.admin) return send(res, 403, JSON.stringify({ error: 'Admin required' }));
-    const repos = getGitProjects().filter((x) => !isHidden(session, [x.name, x.relPath]));
+    // Stale-while-revalidate: balas dari cache langsung (refresh jalan di belakang); ?fresh=1 = tombol Refresh menunggu scan baru.
+    const gitAll = await getGitProjectsAsync(new URL(req.url, 'http://x').searchParams.get('fresh') === '1');
+    const repos = gitAll.filter((x) => !isHidden(session, [x.name, x.relPath]));
     const cats = loadGitCategories();
     const safe = repos.map(({ path: _p, ...rest }) => ({ ...rest, category: cats[rest.relPath] || (rest.isDev ? 'dev' : ''), categoryAuto: !cats[rest.relPath], remote: projects.remoteInfo(rest.remote).remote })); // hide absolute path; remote dinormalisasi (tanpa kredensial, ssh/https github jadi satu)
-    return send(res, 200, JSON.stringify({ time: Date.now(), scanRoot: SCAN_ROOT, projects: safe }));
+    return send(res, 200, JSON.stringify({ time: Date.now(), scanRoot: SCAN_ROOT, refreshing: !!gitRefreshing, projects: safe }));
   }
   if (p === '/api/git/db/sources' && req.method === 'GET') {
     if (!session.admin) return send(res, 403, JSON.stringify({ error: 'Admin required' }));
@@ -5527,5 +5549,7 @@ server.on('upgrade', (req, socket, head) => {
 
 trafficStats.start();
 server.listen(PORT, HOST, () => console.log(`vps-monitor on http://${HOST}:${PORT}`));
+// Hangatkan cache git sekali saat start; selanjutnya scan hanya terpicu saat halaman Git dibuka (cache basi -> refresh di belakang).
+refreshGitProjectsAsync().catch(() => {});
 // Hangatkan cache git di belakang layar supaya kunjungan pertama ke Projects tidak menunggu scan.
 refreshGitProjectsAsync().catch(() => {});
