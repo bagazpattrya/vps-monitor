@@ -1723,7 +1723,8 @@ function fmtDateTime(ts) {
 function updateBatchButton() {
   const checked = document.querySelectorAll('.git-check:checked');
   const count = checked.length;
-  $('gitSelectedCount').textContent = count;
+  const countEl = $('gitSelectedCount'); // tidak ada selagi batch berjalan (tombol menampilkan progress)
+  if (countEl) countEl.textContent = count;
   $('gitBatchPull').style.display = count > 0 ? 'inline-flex' : 'none';
 
   document.querySelectorAll('.git-item').forEach(item => {
@@ -1983,7 +1984,8 @@ async function doBatchPull() {
   }));
 
   batchBtn.disabled = false;
-  batchBtn.textContent = `↻ Update Selected (${checked.length})`;
+  // textContent selama proses menghapus span #gitSelectedCount; kembalikan, updateBatchButton() menulis ke sana.
+  batchBtn.innerHTML = `↻ Update Selected (<span id="gitSelectedCount">${checked.length}</span>)`;
 
   // Display summary in modal
   const okCount = results.filter(r => r.ok).length;
