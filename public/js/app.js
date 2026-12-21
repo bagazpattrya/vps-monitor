@@ -1834,6 +1834,7 @@ function renderGitProjects() {
   }).join('');
 
   updateBatchButton();
+  applyGitJobs();
 }
 
 function gitSkeletonHtml() {
@@ -1866,33 +1867,81 @@ async function gitProjects(fresh = false) {
   }
 }
 
-async function doPull(relPath, btn) {
-  const safeId = 'item-' + relPath.replace(/[^a-zA-Z0-9_-]/g, '_');
-  const card = document.getElementById(safeId);
-  if (btn) { btn.disabled = true; btn.textContent = 'Updating...'; }
-  if (card) { card.className = 'git-item pulling'; }
+// ---- Update berjalan sebagai job di server (antrian); browser hanya membaca statusnya. ----
+let gitJobsState = {};       // relPath -> job (ringkas, tanpa output)
+const gitJobWaiters = new Map(); // relPath -> [resolve]
+let gitJobsTimer = null;
+const gitCardId = (rel) => 'item-' + rel.replace(/[^a-zA-Z0-9_-]/g, '_');
+const gitJobActive = (j) => j && (j.state === 'queued' || j.state === 'running');
 
+function applyGitJobs() {
+  for (const rel of Object.keys(gitJobsState)) {
+    const job = gitJobsState[rel];
+    const card = document.getElementById(gitCardId(rel));
+    if (!card) continue;
+    const btn = card.querySelector('.btn-pull');
+    const info = card.querySelector('.git-info');
+    let prog = card.querySelector('.git-prog');
+    if (!prog && info) { prog = document.createElement('div'); prog.className = 'git-prog'; info.appendChild(prog); }
+    const active = gitJobActive(job);
+    card.classList.toggle('pulling', active);
+    card.classList.toggle('pull-ok', job.state === 'done');
+    card.classList.toggle('pull-err', job.state === 'error');
+    if (btn) {
+      btn.disabled = active;
+      btn.textContent = job.state === 'queued' ? 'Antri…' : job.state === 'running' ? 'Updating…' : '↻ Update';
+    }
+    if (!prog) continue;
+    if (active) {
+      prog.className = 'git-prog active';
+      prog.innerHTML = `<div class="git-prog-bar"><i style="width:${Math.max(4, job.pct)}%"></i></div><div class="git-prog-txt">${job.state === 'queued' ? 'Menunggu antrian' : escHtml(job.phase)} · ${job.pct}%</div>`;
+    } else {
+      const ago = job.endedAt ? Math.max(0, Math.round((Date.now() - job.endedAt) / 1000)) : 0;
+      const agoTxt = ago < 60 ? `${ago} dtk lalu` : `${Math.round(ago / 60)} mnt lalu`;
+      prog.className = 'git-prog ' + (job.state === 'done' ? 'ok' : 'err');
+      prog.innerHTML = `<span class="git-prog-txt">${job.state === 'done' ? '✓ Update selesai' : '✕ Update gagal'} · ${agoTxt} · <a href="#" class="git-job-log" data-rel="${escHtml(rel)}">lihat log</a></span>`;
+    }
+  }
+}
+
+async function gitJobsPoll() {
+  clearTimeout(gitJobsTimer);
+  let d;
+  try { d = await j('/api/git/jobs'); } catch { d = null; }
+  if (d) {
+    gitJobsState = {};
+    (d.jobs || []).forEach(x => { gitJobsState[x.rel] = x; });
+    applyGitJobs();
+    for (const [rel, list] of gitJobWaiters) {
+      const job = gitJobsState[rel];
+      if (job && !gitJobActive(job)) { gitJobWaiters.delete(rel); list.forEach(f => f(job)); }
+    }
+  }
+  const anyActive = Object.values(gitJobsState).some(gitJobActive);
+  // Terus polling selama ada job aktif dan (kita di halaman Git atau ada yang menunggu hasilnya).
+  if ((anyActive && (currentView() === 'git' || gitJobWaiters.size)) || (!d && gitJobWaiters.size)) gitJobsTimer = setTimeout(gitJobsPoll, 1000);
+}
+
+async function doPull(relPath) {
   try {
     const res = await fetch('/api/git/pull', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ relPath })
+      body: JSON.stringify({ relPath, async: true })
     });
     let d;
     try { d = await res.json(); }
     catch { throw new Error(`Server returned a non-JSON response (HTTP ${res.status}). If you updated the monitor itself it may be restarting — reload in a few seconds.`); }
-    if (card) { card.className = 'git-item ' + (d.ok ? 'pull-ok' : 'pull-err'); }
-    if (btn) {
-      btn.textContent = d.ok ? '✓ Updated' : '✕ Error';
-      setTimeout(() => { btn.disabled = false; btn.textContent = '↻ Update'; }, 3000);
-    }
-    return { relPath, ok: d.ok, output: d.output || d.error || 'Done' };
+    if (!d.job) throw new Error(d.error || `HTTP ${res.status}`);
+    gitJobsState[relPath] = d.job;
+    applyGitJobs();
+    const done = new Promise(r => { gitJobWaiters.set(relPath, [...(gitJobWaiters.get(relPath) || []), r]); });
+    gitJobsPoll();
+    await done;
+    let full = {};
+    try { full = (await j('/api/git/jobs?rel=' + encodeURIComponent(relPath))).job || {}; } catch {}
+    return { relPath, ok: !!full.ok, output: full.output || full.error || 'Done' };
   } catch (err) {
-    if (card) { card.className = 'git-item pull-err'; }
-    if (btn) {
-      btn.textContent = '✕ Error';
-      setTimeout(() => { btn.disabled = false; btn.textContent = '↻ Update'; }, 3000);
-    }
     return { relPath, ok: false, output: err.message };
   }
 }
@@ -1905,16 +1954,12 @@ async function doBatchPull() {
   batchBtn.disabled = true;
   batchBtn.textContent = 'Updating Batch...';
 
-  const results = [];
-  for (let i = 0; i < checked.length; i++) {
-    const chk = checked[i];
-    const rel = chk.dataset.rel;
-    batchBtn.textContent = `Updating (${i + 1}/${checked.length})...`;
-    const card = chk.closest('.git-item');
-    const btn = card ? card.querySelector('.btn-pull') : null;
-    const r = await doPull(rel, btn);
-    results.push(r);
-  }
+  let finished = 0;
+  const results = await Promise.all(checked.map(async (chk) => {
+    const r = await doPull(chk.dataset.rel); // semua masuk antrian server, dijalankan satu per satu
+    batchBtn.textContent = `Updating (${++finished}/${checked.length})...`;
+    return r;
+  }));
 
   batchBtn.disabled = false;
   batchBtn.textContent = `↻ Update Selected (${checked.length})`;
@@ -2430,7 +2475,7 @@ function navigateView(name, refresh = true) {
     if (view === 'storage') storage();
     if (view === 'workers') workers();
     // Tampil dari cache server dulu; server me-refresh di belakang bila basi, jadi ambil ulang sekali setelah 6 dtk.
-    if (view === 'git') gitProjects();
+    if (view === 'git') { gitProjects(); gitJobsPoll(); }
     if (view === 'processes') { procs(); mysqlQueries(); }
     if (view === 'traffic') traffic();
     if (view === 'backups') backups();
@@ -3555,6 +3600,19 @@ $('gitList').addEventListener('click', async (e) => {
   }
   const seedBtn = e.target.closest('.act-seed');
   if (seedBtn) { closePullMenus(); openSeedModal(seedBtn.dataset.rel); return; }
+  const logA = e.target.closest('.git-job-log');
+  if (logA) {
+    e.preventDefault();
+    const rel = logA.dataset.rel;
+    try {
+      const job = (await j('/api/git/jobs?rel=' + encodeURIComponent(rel))).job;
+      $('gitModalTitle').textContent = `Update: ${rel}`;
+      $('gitModalBody').textContent = job.output || job.error || 'Done';
+      $('gitModalBody').className = 'modal-body ' + (job.ok ? 'ok' : 'err');
+      $('gitModal').classList.add('open');
+    } catch {}
+    return;
+  }
   const btn = e.target.closest('.btn-pull');
   if (btn && btn.dataset.rel) {
     const rel = btn.dataset.rel;

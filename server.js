@@ -2135,12 +2135,50 @@ async function syncProjectDb(pr, sp, targetDb, sourceDb, targetUser, opts = {}) 
   return { ok: true, output: output.trim(), backup: hasTarget ? backup : null };
 }
 
-function pullGitProject(targetPath) {
+// ---- job update berjalan di background (antrian 1 per 1): halaman Git hanya membaca statusnya, jadi progress
+// tetap terlihat setelah pindah halaman / reload. Disimpan di memori: hilang saat server restart.
+const gitJobs = new Map(); // relPath -> job
+const gitQueue = [];
+let gitQueueRunning = false;
+const GIT_JOB_KEEP_MS = 30 * 60_000;
+function enqueueGitPull(rel, full, user) {
+  const cur = gitJobs.get(rel);
+  if (cur && (cur.state === 'queued' || cur.state === 'running')) return cur; // sudah berjalan: jangan dobel
+  const job = { rel, state: 'queued', phase: 'Menunggu antrian', pct: 0, ok: null, output: '', error: '', user, queuedAt: Date.now(), startedAt: null, endedAt: null };
+  gitJobs.set(rel, job);
+  gitQueue.push({ job, full });
+  runGitQueue();
+  return job;
+}
+async function runGitQueue() {
+  if (gitQueueRunning) return;
+  gitQueueRunning = true;
+  try {
+    while (gitQueue.length) {
+      const { job, full } = gitQueue.shift();
+      job.state = 'running'; job.startedAt = Date.now(); job.phase = 'git pull';
+      let r;
+      try { r = await pullGitProject(full, (label, n, total) => { job.phase = label; job.pct = Math.round(((n - 1) / total) * 100); }); }
+      catch (e) { r = { ok: false, error: e && e.message }; }
+      job.ok = !!r.ok; job.output = r.output || ''; job.error = r.error || '';
+      job.pct = 100; job.state = r.ok ? 'done' : 'error'; job.phase = r.ok ? 'Selesai' : 'Gagal'; job.endedAt = Date.now();
+      if (r.restart) restartSelfSoon();
+    }
+  } finally { gitQueueRunning = false; }
+}
+const gitJobView = ({ output, ...j }) => j; // daftar tanpa output (bisa besar); output lewat ?rel=
+
+function pullGitProject(targetPath, onStep) {
   return new Promise((resolve) => {
     // Cache boleh basi untuk cek whitelist: scan penuh sinkron bisa >20 detik (504). Scan hanya bila repo belum ada di cache.
     const same = (p) => p.path === targetPath;
     const match = gitCache.projects.find(same) || getGitProjects(true).find(same);
     if (!match) return resolve({ ok: false, error: 'Project not in verified whitelist' });
+    // Progress: total langkah diperkirakan dari tipe project; langkah yang dilewati hanya membuat bar berhenti sedikit di bawah 100% sampai selesai.
+    const stepTotal = match.isLaravel ? 6 : match.isWP ? 2 : match.isNode ? 4 : 1;
+    let stepNo = 0;
+    const step = (label) => { stepNo++; try { if (onStep) onStep(label, stepNo, stepTotal); } catch {} };
+    step('git pull');
     // Run git as dir owner so private https (credential.store) and ssh keys work.
     // App runs as root (for unix_chkpwd) but root has no git credentials.
     let uid = null;
@@ -2163,15 +2201,18 @@ function pullGitProject(targetPath) {
         // Node.js post-update tasks: npm install + build + pm2 restart
         if (isNode) {
           const dirName = path.basename(targetPath);
+          step('npm install');
           const n = await sh(`cd "${targetPath}" && sudo -H -u "#${uid}" npm install --omit=dev 2>&1`, 120_000);
           combined += n.ok ? '\n--- npm install --omit=dev ---\n' + n.out : '\n--- npm install [FAILED] ---\n' + n.out;
           try {
             const pkg = JSON.parse(fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8'));
             if (pkg.scripts && pkg.scripts.build) {
+              step('npm run build');
               const b = await sh(`cd "${targetPath}" && sudo -H -u "#${uid}" npm run build 2>&1`, 120_000);
               combined += '\n--- npm run build ---\n' + b.out;
             }
           } catch {}
+          step('restart pm2');
           if (path.resolve(targetPath) === path.resolve(__dirname)) {
             // Update diri sendiri: jangan restart di tengah request (proses mati -> nginx balas 502 HTML,
             // frontend gagal parse JSON). Restart dijadwalkan setelah response terkirim.
@@ -2189,10 +2230,12 @@ function pullGitProject(targetPath) {
             ? `sudo -H -u "#${uid}" php "${path.join(targetPath, 'artisan')}" ${cmd}`
             : `php "${path.join(targetPath, 'artisan')}" ${cmd}`;
           
+          step('migrate');
           const mig = await sh(`${artisanCmd('migrate --force')} 2>&1`, 45_000, targetPath);
           combined += `\n--- php artisan migrate --force${mig.ok ? '' : ' [FAILED]'} ---\n` + mig.out;
 
           // Auto-detect Spatie permission seeders (tanpa perlu rename file di project)
+          step('seeders');
           try {
             const seedersDir = path.join(targetPath, 'database', 'seeders');
             if (fs.existsSync(seedersDir)) {
@@ -2208,10 +2251,12 @@ function pullGitProject(targetPath) {
           } catch {}
 
           // Spatie permission cache reset
+          step('permission cache');
           const pr = await sh(`${artisanCmd('permission:cache-reset')} 2>&1`, 20_000, targetPath);
           if (pr.ok && pr.out && !/there are no commands/i.test(pr.out)) {
             combined += '\n--- php artisan permission:cache-reset ---\n' + pr.out;
           }
+          step('optimize:clear');
           const opt = await sh(`${artisanCmd('optimize:clear')} 2>&1`, 30_000, targetPath);
           combined += `\n--- php artisan optimize:clear${opt.ok ? '' : ' [FAILED]'} ---\n` + opt.out;
         }
@@ -2221,6 +2266,7 @@ function pullGitProject(targetPath) {
           let owner = null;
           if (uid !== null) { const o = await sh(`id -nu ${uid} 2>/dev/null`, 2000); owner = o.out.trim(); }
           if (owner && uid !== null && fs.existsSync('/var/www/fix-permissions.sh')) {
+            step('fix permissions');
             const fx = await sh(`bash /var/www/fix-permissions.sh "${targetPath}" --user "${owner}" 2>&1`, 30_000);
             combined += '\n--- fix-permissions ---\n' + fx.out;
           }
@@ -5237,6 +5283,15 @@ async function handleRequest(req, res) {
     const r = await runTerminalCommand(body && body.relPath, body && body.command);
     return send(res, r.ok ? 200 : 500, JSON.stringify(r));
   }
+  if (p === '/api/git/jobs' && req.method === 'GET') {
+    if (!session.admin) return send(res, 403, JSON.stringify({ error: 'Admin required' }));
+    const now = Date.now();
+    for (const [k, j] of gitJobs) if (j.endedAt && now - j.endedAt > GIT_JOB_KEEP_MS) gitJobs.delete(k);
+    const one = url.searchParams.get('rel');
+    if (one) { const j = gitJobs.get(one); return j ? send(res, 200, JSON.stringify({ job: j })) : send(res, 404, JSON.stringify({ error: 'Job not found' })); }
+    const jobs = [...gitJobs.values()].filter((j) => !isHidden(session, [path.basename(j.rel), j.rel])).map(gitJobView);
+    return send(res, 200, JSON.stringify({ jobs }));
+  }
   if (p === '/api/git/pull' && req.method === 'POST') {
     if (!session.admin) return send(res, 403, JSON.stringify({ error: 'Admin required' }));
     let body;
@@ -5250,6 +5305,7 @@ async function handleRequest(req, res) {
       return send(res, 400, JSON.stringify({ error: 'Invalid project' }));
     }
     audit(session.user, 'git.pull', rel);
+    if (body.async) return send(res, 202, JSON.stringify({ job: gitJobView(enqueueGitPull(rel, full, session.user)) }));
     const r = await pullGitProject(full);
     if (!r.ok) return send(res, 500, JSON.stringify(r));
     const { restart, ...payload } = r;

@@ -768,6 +768,13 @@ code {
 .git-item.pulling { border-color: var(--ac); background: rgba(59, 130, 246, 0.12); }
 .git-item.pull-ok { border-color: var(--ok); }
 .git-item.pull-err { border-color: var(--bad); }
+.git-prog { margin-top: 6px; font-size: 11px; color: var(--mut); }
+.git-prog a { color: var(--ac); text-decoration: underline; }
+.git-prog.ok .git-prog-txt { color: var(--ok); }
+.git-prog.err .git-prog-txt { color: var(--bad); }
+.git-prog-bar { height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; }
+.git-prog-bar i { display: block; height: 100%; background: var(--ac); border-radius: 3px; transition: width 0.4s ease; }
+.git-prog.active .git-prog-txt { display: block; margin-top: 3px; }
 
 .git-check {
   appearance: none;
