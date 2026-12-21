@@ -1,6 +1,11 @@
 
 const $ = id => document.getElementById(id);
 
+// Brave/Chrome menawarkan password tersimpan di kolom filter karena halaman ini punya input password (modal).
+// autocomplete="off" diabaikan; kolom readonly tidak diisi, dan dibuka saat difokus.
+document.querySelectorAll('input[type="search"]').forEach(el => el.setAttribute('readonly', ''));
+document.addEventListener('focusin', e => { const t = e.target; if (t && t.matches && t.matches('input[type="search"][readonly]')) t.removeAttribute('readonly'); });
+
 // j() dengan batas waktu. fetch tanpa timeout bisa menggantung selamanya (koneksi keep-alive mati
 // setelah tab lama dibiarkan), dan flag "sedang loading" yang menunggunya ikut macet.
 function jt(u, ms, outer) {
