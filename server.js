@@ -2099,10 +2099,14 @@ async function syncProjectStorage(pr, sp) {
 // Copy DB source -> DB target (target dev). Source hanya dibaca via single-transaction dump.
 async function syncProjectDb(pr, sp, targetDb, sourceDb, targetUser, opts = {}) {
   const mysql = (sql, timeout) => runFile('mysql', ['-BNe', sql], { timeout: timeout || 15000 });
+  const stepTotal = 6 + (opts.syncStorage ? 1 : 0);
+  let stepNo = 0;
+  const step = (label) => { stepNo++; try { if (opts.onStep) opts.onStep(label, stepNo, stepTotal); } catch {} };
   const bdir = fs.existsSync('/var/backups/mysql') ? '/var/backups/mysql' : DATA_DIR;
   const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
   const backup = path.join(bdir, `dev-db-sync-${targetDb}-${stamp}.sql.gz`);
 
+  step('cek DB source');
   let r = await mysql(`SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='${sqlEsc(sourceDb)}';`);
   if (!r.ok) return { ok: false, error: 'Cek DB source gagal\n' + r.output };
   if (!r.output.trim()) return { ok: false, error: `DB source ${sourceDb} tidak ditemukan` };
@@ -2110,10 +2114,12 @@ async function syncProjectDb(pr, sp, targetDb, sourceDb, targetUser, opts = {}) 
   r = await mysql(`SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='${sqlEsc(targetDb)}';`);
   const hasTarget = r.ok && parseInt(r.output.trim(), 10) > 0;
   if (hasTarget) {
+    step('backup DB target');
     r = await runFile('bash', ['-o', 'pipefail', '-c', `mysqldump --single-transaction --quick --routines --triggers --events --no-tablespaces ${shq(targetDb)} | gzip > ${shq(backup)}`], { timeout: 600000 });
     if (!r.ok) return { ok: false, error: 'Backup DB target gagal, sync dibatalkan\n' + r.output };
   }
 
+  step('buat ulang DB target');
   r = await mysql(`DROP DATABASE IF EXISTS \`${targetDb}\`; CREATE DATABASE \`${targetDb}\`;`);
   if (!r.ok) return { ok: false, error: 'Recreate DB target gagal\n' + r.output };
   if (targetUser) {
@@ -2121,11 +2127,13 @@ async function syncProjectDb(pr, sp, targetDb, sourceDb, targetUser, opts = {}) 
     if (u.ok) await mysql(`GRANT ALL PRIVILEGES ON \`${targetDb}\`.* TO '${u.value}'@'localhost'; FLUSH PRIVILEGES;`);
   }
 
+  step('import DB (dump → target)');
   r = await runFile('bash', ['-o', 'pipefail', '-c', `mysqldump --single-transaction --quick --routines --triggers --events --no-tablespaces ${shq(sourceDb)} | mysql ${shq(targetDb)}`], { timeout: 600000 });
   if (!r.ok) return { ok: false, error: 'Import DB gagal. Backup target: ' + backup + '\n' + r.output };
 
   let output = `Source: ${sourceDb}\nTarget: ${targetDb}\n` + (hasTarget ? `Backup target: ${backup}\n` : 'Target kosong (tidak perlu backup)\n');
   if (opts.syncStorage) {
+    step('salin storage');
     const st = await syncProjectStorage(pr, sp);
     if (!st.ok) return { ok: false, error: 'Storage sync gagal (DB sudah terlanjur disalin). ' + st.error };
     output += `\nStorage: ${st.output}`;
@@ -2134,42 +2142,45 @@ async function syncProjectDb(pr, sp, targetDb, sourceDb, targetUser, opts = {}) 
     ? runFile('sudo', ['-H', '-u', `#${pr.uid}`, 'php', path.join(pr.full, 'artisan'), ...args], { cwd: pr.full, timeout: 120000 })
     : runFile('php', [path.join(pr.full, 'artisan'), ...args], { cwd: pr.full, timeout: 120000 });
   for (const [label, args] of [['migrate --force', ['migrate', '--force']], ['optimize:clear', ['optimize:clear']]]) {
+    step(label);
     const q = await runArtisan(args);
     output += `\n--- php artisan ${label} ${q.ok ? '' : '[FAILED] '}---\n${q.output || q.error || ''}`;
   }
   return { ok: true, output: output.trim(), backup: hasTarget ? backup : null };
 }
 
-// ---- job update berjalan di background (antrian 1 per 1): halaman Git hanya membaca statusnya, jadi progress
+// ---- job git berjalan di background (update project & sync DB): halaman Git hanya membaca statusnya, jadi progress
 // tetap terlihat setelah pindah halaman / reload. Disimpan di memori: hilang saat server restart.
+// Dua jalur antrian terpisah (pull, dbsync) supaya sync DB yang lama tidak menahan update project lain; per project hanya 1 job aktif.
 const gitJobs = new Map(); // relPath -> job
-const gitQueue = [];
-let gitQueueRunning = false;
+const gitLanes = { pull: { q: [], busy: false }, dbsync: { q: [], busy: false } };
 const GIT_JOB_KEEP_MS = 30 * 60_000;
-function enqueueGitPull(rel, full, user) {
+// run(onStep) -> { ok, output?, error?, restart? }. Mengembalikan { job, conflict } ; conflict=true bila project ini sudah punya job aktif.
+function enqueueGitJob(kind, rel, user, run) {
   const cur = gitJobs.get(rel);
-  if (cur && (cur.state === 'queued' || cur.state === 'running')) return cur; // sudah berjalan: jangan dobel
-  const job = { rel, state: 'queued', phase: 'Menunggu antrian', pct: 0, ok: null, output: '', error: '', user, queuedAt: Date.now(), startedAt: null, endedAt: null };
+  if (cur && (cur.state === 'queued' || cur.state === 'running')) return { job: cur, conflict: true, same: cur.kind === kind };
+  const job = { rel, kind, state: 'queued', phase: 'Menunggu antrian', pct: 0, ok: null, output: '', error: '', user, queuedAt: Date.now(), startedAt: null, endedAt: null };
   gitJobs.set(rel, job);
-  gitQueue.push({ job, full });
-  runGitQueue();
-  return job;
+  gitLanes[kind].q.push({ job, run });
+  runGitLane(kind);
+  return { job, conflict: false, same: true };
 }
-async function runGitQueue() {
-  if (gitQueueRunning) return;
-  gitQueueRunning = true;
+async function runGitLane(kind) {
+  const lane = gitLanes[kind];
+  if (lane.busy) return;
+  lane.busy = true;
   try {
-    while (gitQueue.length) {
-      const { job, full } = gitQueue.shift();
-      job.state = 'running'; job.startedAt = Date.now(); job.phase = 'git pull';
+    while (lane.q.length) {
+      const { job, run } = lane.q.shift();
+      job.state = 'running'; job.startedAt = Date.now(); job.phase = kind === 'pull' ? 'git pull' : 'Mulai';
       let r;
-      try { r = await pullGitProject(full, (label, n, total) => { job.phase = label; job.pct = Math.round(((n - 1) / total) * 100); }); }
+      try { r = await run((label, n, total) => { job.phase = label; job.pct = Math.round(((n - 1) / total) * 100); }); }
       catch (e) { r = { ok: false, error: e && e.message }; }
       job.ok = !!r.ok; job.output = r.output || ''; job.error = r.error || '';
       job.pct = 100; job.state = r.ok ? 'done' : 'error'; job.phase = r.ok ? 'Selesai' : 'Gagal'; job.endedAt = Date.now();
       if (r.restart) restartSelfSoon();
     }
-  } finally { gitQueueRunning = false; }
+  } finally { lane.busy = false; }
 }
 const gitJobView = ({ output, ...j }) => j; // daftar tanpa output (bisa besar); output lewat ?rel=
 
@@ -5232,8 +5243,17 @@ async function handleRequest(req, res) {
     }
     const syncStorage = !!(body && body.syncStorage);
     audit(session.user, 'git.db.sync', rel, `from=${sp.full} srcDb=${sd.value} dstDb=${td.value} storage=${syncStorage}`);
-    const r = await syncProjectDb(pr, sp, td.value, sd.value, t.user, { syncStorage });
-    if (!r.ok) audit(session.user, 'git.db.sync.fail', rel, String(r.error || '').slice(0, 200));
+    const runSync = async (onStep) => {
+      const r = await syncProjectDb(pr, sp, td.value, sd.value, t.user, { syncStorage, onStep });
+      if (!r.ok) audit(session.user, 'git.db.sync.fail', rel, String(r.error || '').slice(0, 200));
+      return r;
+    };
+    if (body.async) {
+      const q = enqueueGitJob('dbsync', rel, session.user, runSync);
+      if (q.conflict) return send(res, 409, JSON.stringify({ error: 'Project ini sedang menjalankan proses lain. Tunggu sampai selesai.' }));
+      return send(res, 202, JSON.stringify({ job: gitJobView(q.job) }));
+    }
+    const r = await runSync();
     return send(res, r.ok ? 200 : 500, JSON.stringify(r));
   }
   if (p === '/api/git/seeders') {
@@ -5310,7 +5330,11 @@ async function handleRequest(req, res) {
       return send(res, 400, JSON.stringify({ error: 'Invalid project' }));
     }
     audit(session.user, 'git.pull', rel);
-    if (body.async) return send(res, 202, JSON.stringify({ job: gitJobView(enqueueGitPull(rel, full, session.user)) }));
+    if (body.async) {
+      const q = enqueueGitJob('pull', rel, session.user, (onStep) => pullGitProject(full, onStep));
+      if (q.conflict && !q.same) return send(res, 409, JSON.stringify({ error: 'Project ini sedang menjalankan proses lain (sync DB). Tunggu sampai selesai.' }));
+      return send(res, 202, JSON.stringify({ job: gitJobView(q.job) }));
+    }
     const r = await pullGitProject(full);
     if (!r.ok) return send(res, 500, JSON.stringify(r));
     const { restart, ...payload } = r;

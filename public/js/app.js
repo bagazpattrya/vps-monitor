@@ -1899,17 +1899,17 @@ function applyGitJobs() {
     card.classList.toggle('pull-err', !!recent && job.state === 'error');
     if (btn) {
       btn.disabled = active;
-      btn.textContent = job.state === 'queued' ? 'Antri…' : job.state === 'running' ? 'Updating…' : '↻ Update';
+      btn.textContent = job.state === 'queued' ? 'Antri…' : job.state === 'running' ? (job.kind === 'dbsync' ? 'Syncing…' : 'Updating…') : '↻ Update';
     }
     if (!prog) continue;
     if (active) {
       prog.className = 'git-prog active';
-      prog.innerHTML = `<div class="git-prog-bar"><i style="width:${Math.max(4, job.pct)}%"></i></div><div class="git-prog-txt">${job.state === 'queued' ? 'Menunggu antrian' : escHtml(job.phase)} · ${job.pct}%</div>`;
+      prog.innerHTML = `<div class="git-prog-bar"><i style="width:${Math.max(4, job.pct)}%"></i></div><div class="git-prog-txt">${job.kind === 'dbsync' ? 'Sync DB · ' : ''}${job.state === 'queued' ? 'Menunggu antrian' : escHtml(job.phase)} · ${job.pct}%</div>`;
     } else {
       const ago = job.endedAt ? Math.max(0, Math.round((Date.now() - job.endedAt) / 1000)) : 0;
       const agoTxt = ago < 60 ? `${ago} dtk lalu` : `${Math.round(ago / 60)} mnt lalu`;
       prog.className = 'git-prog ' + (job.state === 'done' ? 'ok' : 'err');
-      prog.innerHTML = `<span class="git-prog-txt">${job.state === 'done' ? '✓ Update selesai' : '✕ Update gagal'} · ${agoTxt} · <a href="#" class="git-job-log" data-rel="${escHtml(rel)}">lihat log</a></span>`;
+      prog.innerHTML = `<span class="git-prog-txt">${job.kind === 'dbsync' ? 'Sync DB' : 'Update'} ${job.state === 'done' ? '✓ selesai' : '✕ gagal'} · ${agoTxt} · <a href="#" class="git-job-log" data-rel="${escHtml(rel)}">lihat log</a></span>`;
     }
   }
 }
@@ -1933,29 +1933,33 @@ async function gitJobsPoll() {
   if ((anyActive && (currentView() === 'git' || gitJobWaiters.size)) || (!d && gitJobWaiters.size)) gitJobsTimer = setTimeout(gitJobsPoll, 1000);
 }
 
+// Kirim aksi async ke server, tunggu job-nya selesai (poll), kembalikan { ok, output }.
+async function runGitJob(url, relPath, extra, onAccepted) {
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ relPath, ...extra, async: true })
+  });
+  if (res.status === 401) { location.href = '/login'; throw new Error('unauthorized'); }
+  let d;
+  try { d = await res.json(); }
+  catch { throw new Error(`Server returned a non-JSON response (HTTP ${res.status}). If you updated the monitor itself it may be restarting — reload in a few seconds.`); }
+  if (!d.job) throw new Error(d.error || `HTTP ${res.status}`);
+  gitJobsState[relPath] = d.job;
+  applyGitJobs();
+  if (onAccepted) onAccepted(d.job);
+  const done = new Promise(r => { gitJobWaiters.set(relPath, [...(gitJobWaiters.get(relPath) || []), r]); });
+  gitJobsPoll();
+  await done;
+  let full = null;
+  try { full = (await j('/api/git/jobs?rel=' + encodeURIComponent(relPath))).job || null; } catch {}
+  if (!full) return { relPath, ok: true, output: 'Status job hilang (server restart saat proses berjalan, mis. update diri sendiri). Cek hasilnya di daftar repo.' };
+  return { relPath, ok: !!full.ok, output: full.output || full.error || 'Done' };
+}
+
 async function doPull(relPath) {
-  try {
-    const res = await fetch('/api/git/pull', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ relPath, async: true })
-    });
-    let d;
-    try { d = await res.json(); }
-    catch { throw new Error(`Server returned a non-JSON response (HTTP ${res.status}). If you updated the monitor itself it may be restarting — reload in a few seconds.`); }
-    if (!d.job) throw new Error(d.error || `HTTP ${res.status}`);
-    gitJobsState[relPath] = d.job;
-    applyGitJobs();
-    const done = new Promise(r => { gitJobWaiters.set(relPath, [...(gitJobWaiters.get(relPath) || []), r]); });
-    gitJobsPoll();
-    await done;
-    let full = null;
-    try { full = (await j('/api/git/jobs?rel=' + encodeURIComponent(relPath))).job || null; } catch {}
-    if (!full) return { relPath, ok: true, output: 'Status job hilang (server restart saat update, mis. update diri sendiri). Cek hasilnya di daftar repo.' };
-    return { relPath, ok: !!full.ok, output: full.output || full.error || 'Done' };
-  } catch (err) {
-    return { relPath, ok: false, output: err.message };
-  }
+  try { return await runGitJob('/api/git/pull', relPath); }
+  catch (err) { return { relPath, ok: false, output: err.message }; }
 }
 
 async function doBatchPull() {
@@ -3535,26 +3539,27 @@ $('dbSyncRun').addEventListener('click', async () => {
   btn.textContent = 'Menyalin DB…';
   $('dbSyncErr').style.display = 'none';
 
+  const targetRel = dbSyncTarget;
+  let r;
   try {
-    const d = await api('POST', '/api/git/db/sync', {
-      relPath: dbSyncTarget,
-      sourceRelPath: sourceRel,
-      password,
-      syncStorage
-    });
-    closeDbSyncModal();
-    $('gitModalTitle').textContent = `Sync DB Selesai: ${dstDb}`;
-    $('gitModalBody').textContent = d.output || 'Sukses';
-    $('gitModalBody').className = 'modal-body ok';
-    $('gitModal').classList.add('open');
-    gitProjects();
+    // Validasi + password dicek di server sebelum job dibuat, jadi salah password tetap tampil di modal ini.
+    // Modal ditutup begitu job diterima server; progress lanjut di kartu repo.
+    r = await runGitJob('/api/git/db/sync', targetRel, { sourceRelPath: sourceRel, password, syncStorage }, closeDbSyncModal);
   } catch (err) {
     btn.disabled = false;
     btn.textContent = '⇄ Sync DB Sekarang';
     $('dbSyncErr').textContent = err.message;
     $('dbSyncErr').style.display = '';
     $('dbSyncPassword').select();
+    return;
   }
+  closeDbSyncModal();
+  btn.textContent = '⇄ Sync DB Sekarang';
+  $('gitModalTitle').textContent = `Sync DB ${r.ok ? 'Selesai' : 'Gagal'}: ${dstDb}`;
+  $('gitModalBody').textContent = r.output || 'Sukses';
+  $('gitModalBody').className = 'modal-body ' + (r.ok ? 'ok' : 'err');
+  $('gitModal').classList.add('open');
+  gitProjects();
 });
 
 async function doComposerUpdate(rel) {
