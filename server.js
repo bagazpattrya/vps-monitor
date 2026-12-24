@@ -2887,7 +2887,7 @@ function runCmd(cmd, opts = {}) {
 function runFile(file, args, opts = {}) {
   return new Promise((resolve) => {
     execFile(file, args, { timeout: opts.timeout || 120000, cwd: opts.cwd, env: { ...process.env, ...(opts.env || {}) }, maxBuffer: 10 * 1024 * 1024 }, (err, stdout, stderr) => {
-      resolve({ ok: !err, output: (stdout || '') + (stderr || ''), error: err ? err.message : null });
+      resolve({ ok: !err, output: (stdout || '') + (stderr || ''), stdout: stdout || '', error: err ? err.message : null });
     });
   });
 }
@@ -5343,6 +5343,8 @@ async function handleRequest(req, res) {
     if (isHidden(session, rel)) return send(res, 404, JSON.stringify({ error: 'Not found' }));
     const pr = resolveGitProject(rel);
     if (pr.error) return send(res, 400, JSON.stringify({ error: pr.error }));
+    const job = gitJobs.get(rel);
+    if (job && (job.state === 'queued' || job.state === 'running')) return send(res, 409, JSON.stringify({ error: 'Project ini sedang menjalankan proses lain. Tunggu sampai selesai.' }));
     const r = await listBranches(projectGit(pr));
     return send(res, r.ok ? 200 : 500, JSON.stringify(r));
   }

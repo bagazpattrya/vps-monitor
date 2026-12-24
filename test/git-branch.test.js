@@ -10,7 +10,7 @@ const { validBranch, listBranches, switchBranch } = require('../git-branch');
 const ENV = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
 const g = (dir, ...args) => execFileSync('git', ['-C', dir, ...args], { env: ENV, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
 const runner = (dir) => (args) => new Promise((resolve) => {
-  execFile('git', ['-C', dir, ...args], { env: ENV }, (err, so, se) => resolve({ ok: !err, output: so + se, error: err ? err.message : null }));
+  execFile('git', ['-C', dir, ...args], { env: ENV }, (err, so, se) => resolve({ ok: !err, output: so + se, stdout: so, error: err ? err.message : null }));
 });
 const head = (dir) => g(dir, 'rev-parse', '--abbrev-ref', 'HEAD');
 let clock = 1_700_000_000;
@@ -141,4 +141,48 @@ test('branch tidak ada di remote atau nama tidak valid: tetap di branch lama', a
     assert.strictEqual((await switchBranch(git, b)).ok, false);
     assert.strictEqual(head(app), 'main');
   }
+});
+
+test('file yang di-ignore (.env) tidak ditimpa branch yang men-track file itu, branch baru maupun lokal', async (t) => {
+  const { dev, app, git } = setup(t);
+  g(app, 'branch', '-q', '--track', 'fitur/a', 'origin/fitur/a'); // lokal tertinggal: .env datang lewat merge
+  commit(dev, '.env', 'dari repo');
+  g(dev, 'push', '-q', 'origin', 'fitur/a', 'fitur/a:refs/heads/fitur/b');
+  fs.writeFileSync(path.join(app, '.git', 'info', 'exclude'), '.env\n');
+  fs.writeFileSync(path.join(app, '.env'), 'rahasia server');
+  g(app, 'fetch', '-q', 'origin');
+  g(app, 'branch', '-q', '--track', 'fitur/c', 'origin/fitur/b'); // lokal sudah berisi .env
+  g(dev, 'push', '-q', 'origin', 'fitur/a:refs/heads/fitur/c');
+  for (const b of ['fitur/a', 'fitur/b', 'fitur/c']) {
+    const r = await switchBranch(git, b);
+    assert.strictEqual(r.ok, false, b);
+    assert.strictEqual(head(app), 'main', b);
+    assert.strictEqual(fs.readFileSync(path.join(app, '.env'), 'utf8'), 'rahasia server', b);
+  }
+});
+
+test('listBranches tidak menyentuh FETCH_HEAD (dipakai git pull yang sedang berjalan dan "Last Update")', async (t) => {
+  const { app, git } = setup(t);
+  const fh = path.join(app, '.git', 'FETCH_HEAD');
+  fs.writeFileSync(fh, 'milik pull lain');
+  assert.strictEqual((await listBranches(git)).ok, true);
+  assert.strictEqual(fs.readFileSync(fh, 'utf8'), 'milik pull lain');
+});
+
+test('hook post-checkout gagal: folder dikembalikan ke branch semula', async (t) => {
+  const { app, git } = setup(t);
+  fs.writeFileSync(path.join(app, '.git', 'hooks', 'post-checkout'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  const r = await switchBranch(git, 'fitur/a');
+  assert.strictEqual(r.ok, false);
+  assert.strictEqual(head(app), 'main');
+  assert.match(r.error, /di main/);
+});
+
+test('peringatan stderr (mis. dari sudo) tidak dianggap perubahan lokal atau nama branch', async (t) => {
+  const { app, git } = setup(t);
+  const noisy = async (args) => { const r = await git(args); return { ...r, output: r.output + 'sudo: unable to resolve host vps\n' }; };
+  assert.strictEqual((await listBranches(noisy)).current, 'main');
+  const r = await switchBranch(noisy, 'fitur/a');
+  assert.strictEqual(r.ok, true, r.output);
+  assert.strictEqual(head(app), 'fitur/a');
 });
