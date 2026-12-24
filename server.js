@@ -16,6 +16,7 @@ const projects = require('./projects');
 const consoleWs = require('./console');
 const traffic = require('./traffic');
 const { shouldRefreshGitTags } = require('./git-refresh');
+const { validBranch, listBranches, switchBranch } = require('./git-branch');
 const trafficStats = require('./traffic-stats');
 const orchestrator = require('./orchestrator');
 const { setSpikeStatus } = require('./spikes');
@@ -1905,6 +1906,25 @@ function resolveGitProject(rel) {
   try { uid = fs.statSync(full).uid; } catch {}
   const me = (typeof process.getuid === 'function') ? process.getuid() : 0;
   return { full, uid, me };
+}
+
+// git dengan argumen array (tanpa shell), sebagai pemilik folder supaya kredensial git-nya terpakai.
+function projectGit(pr) {
+  return (args) => (pr.uid !== null && pr.uid !== pr.me)
+    ? runFile('sudo', ['-H', '-u', `#${pr.uid}`, 'git', '-C', pr.full, ...args], { timeout: 60_000 })
+    : runFile('git', ['-C', pr.full, ...args], { timeout: 60_000, env: { GIT_TERMINAL_PROMPT: '0' } });
+}
+
+// Pindah branch, lalu Update biasa di branch baru (migrate, build, restart, dst.).
+async function switchProjectBranch(pr, branch, onStep) {
+  onStep('ganti branch', 1, 10);
+  ensureFilemodeFalse(pr.full);
+  const s = await switchBranch(projectGit(pr), branch);
+  refreshOneRepo(pr.full);
+  if (!s.ok) return s;
+  const r = await pullGitProject(pr.full, onStep);
+  const error = r.ok ? '' : `Branch sudah pindah ke ${branch}, tetapi update gagal: ${r.error || ''}`;
+  return { ...r, error, output: [error, s.output, r.output].filter(Boolean).join('\n\n') };
 }
 
 // Daftar seeder (class) di database/seeders, termasuk subfolder.
@@ -5316,6 +5336,31 @@ async function handleRequest(req, res) {
     if (one) { const j = gitJobs.get(one); return j ? send(res, 200, JSON.stringify({ job: j })) : send(res, 404, JSON.stringify({ error: 'Job not found' })); }
     const jobs = [...gitJobs.values()].filter((j) => !isHidden(session, [path.basename(j.rel), j.rel])).map(gitJobView);
     return send(res, 200, JSON.stringify({ jobs }));
+  }
+  if (p === '/api/git/branches' && req.method === 'GET') {
+    if (!session.admin) return send(res, 403, JSON.stringify({ error: 'Admin required' }));
+    const rel = url.searchParams.get('relPath');
+    if (isHidden(session, rel)) return send(res, 404, JSON.stringify({ error: 'Not found' }));
+    const pr = resolveGitProject(rel);
+    if (pr.error) return send(res, 400, JSON.stringify({ error: pr.error }));
+    const r = await listBranches(projectGit(pr));
+    return send(res, r.ok ? 200 : 500, JSON.stringify(r));
+  }
+  if (p === '/api/git/switch' && req.method === 'POST') {
+    if (!session.admin) return send(res, 403, JSON.stringify({ error: 'Admin required' }));
+    let body;
+    try { body = JSON.parse(await readBody(req)); } catch { return send(res, 400, JSON.stringify({ error: 'Bad request' })); }
+    const { relPath: rel, branch, confirm } = body || {};
+    if (isHidden(session, rel)) return send(res, 404, JSON.stringify({ error: 'Not found' }));
+    const pr = resolveGitProject(rel);
+    if (pr.error) return send(res, 400, JSON.stringify({ error: pr.error }));
+    if (!validBranch(branch)) return send(res, 400, JSON.stringify({ error: 'Branch tidak valid' }));
+    const name = path.basename(pr.full);
+    if (!isDevProjectName(name) && confirm !== name) return send(res, 400, JSON.stringify({ error: 'Ketik nama folder untuk konfirmasi (bukan folder dev)' }));
+    const q = enqueueGitJob('pull', rel, session.user, (onStep) => switchProjectBranch(pr, branch, onStep));
+    if (q.conflict) return send(res, 409, JSON.stringify({ error: 'Project ini sedang menjalankan proses lain. Tunggu sampai selesai.' }));
+    audit(session.user, 'git.switch', rel, branch);
+    return send(res, 202, JSON.stringify({ job: gitJobView(q.job) }));
   }
   if (p === '/api/git/pull' && req.method === 'POST') {
     if (!session.admin) return send(res, 403, JSON.stringify({ error: 'Admin required' }));
