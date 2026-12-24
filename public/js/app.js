@@ -1505,7 +1505,9 @@ async function hist() {
   try {
     const d = await j(`/api/history?limit=${HIST_FETCH}`);
     histTimes = d.points.map(p => p.t);
-    const labels = d.points.map(p => new Date(p.t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+    // Satu formatter untuk ~26 ribu titik: toLocaleTimeString per titik memblokir main thread berdetik-detik (scroll macet di HP).
+    const timeFmt = new Intl.DateTimeFormat([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const labels = d.points.map(p => timeFmt.format(p.t));
     const datasets = [
       {
         label: 'CPU (prosesor) %',
