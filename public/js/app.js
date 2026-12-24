@@ -1823,6 +1823,7 @@ function renderGitProjects() {
                 <button class="btn-pull-more" data-rel="${escHtml(r.relPath)}" title="More actions">▾</button>
                 <div class="pull-menu">
                   ${r.isDev ? `<button class="act-dbsync" data-rel="${escHtml(r.relPath)}">Sync DB dari Project Lain…</button>` : ''}
+                  ${r.broken ? '' : `<button class="act-branch" data-rel="${escHtml(r.relPath)}">Ganti Branch…</button>`}
                   <button class="act-seed" data-rel="${escHtml(r.relPath)}">Run Seeder…</button>
                   <button class="act-env" data-rel="${escHtml(r.relPath)}">Edit .env…</button>
                   <button class="act-composer" data-rel="${escHtml(r.relPath)}">Composer Update</button>
@@ -3393,6 +3394,86 @@ $('seedModalClose').addEventListener('click', closeSeedModal);
 $('seedCancel').addEventListener('click', closeSeedModal);
 $('seedModal').addEventListener('click', (e) => { if (e.target === $('seedModal')) closeSeedModal(); });
 
+// Ganti branch: state null = dialog tertutup. Hasil fetch lama diabaikan bila dialog sudah dibuka ulang.
+let branchState = null;
+const branchPicked = () => (document.querySelector('.branch-opt:checked') || {}).value;
+function updateBranchRun() {
+  const s = branchState;
+  $('branchRun').disabled = !s || s.busy || !branchPicked() || (!s.isDev && $('branchConfirm').value.trim() !== s.name);
+}
+function renderBranchList() {
+  const q = $('branchSearch').value.trim().toLowerCase(), keep = branchPicked();
+  const list = branchState.branches.filter(b => b.name.toLowerCase().includes(q));
+  $('branchList').innerHTML = list.map(b => {
+    const cur = b.name === branchState.current;
+    return `<label><input type="radio" name="branchOpt" class="branch-opt" value="${escHtml(b.name)}"${cur ? ' disabled' : ''}${b.name === keep ? ' checked' : ''} /> ${escHtml(b.name)} <span style="color:var(--mut);margin-left:auto">${cur ? 'aktif' : escHtml(b.time)}</span></label>`;
+  }).join('') || '<span style="color:var(--mut);font-size:12px;padding:6px 8px;display:block">Tidak ada branch yang cocok</span>';
+  updateBranchRun();
+}
+function branchError(msg) {
+  $('branchErr').textContent = msg;
+  $('branchErr').style.display = msg ? '' : 'none';
+}
+async function openBranchModal(rel) {
+  const repo = rawGitProjects.find(r => r.relPath === rel);
+  if (!repo) return;
+  const s = branchState = { rel, name: repo.name, isDev: repo.isDev, current: repo.branch, branches: [], busy: false };
+  $('branchModalTitle').textContent = `Ganti Branch: ${rel}`;
+  $('branchCurrent').textContent = repo.branch;
+  $('branchSearch').value = $('branchConfirm').value = '';
+  $('branchSearch').disabled = true;
+  $('branchConfirmName').textContent = repo.name;
+  $('branchConfirmWrap').style.display = repo.isDev ? 'none' : 'block';
+  $('branchList').innerHTML = loadingHtml('Mengambil branch dari remote…');
+  $('branchRun').textContent = 'Ganti';
+  branchError('');
+  updateBranchRun();
+  $('branchModal').classList.add('open');
+  try {
+    const d = await api('GET', '/api/git/branches?relPath=' + encodeURIComponent(rel));
+    if (branchState !== s) return;
+    s.current = d.current; s.branches = d.branches;
+    $('branchCurrent').textContent = d.current;
+    $('branchSearch').disabled = false;
+    renderBranchList();
+  } catch (e) {
+    if (branchState !== s) return;
+    $('branchList').innerHTML = '';
+    branchError(e.message || 'Gagal memuat branch');
+  }
+}
+const closeBranchModal = () => { branchState = null; $('branchModal').classList.remove('open'); };
+$('branchSearch').addEventListener('input', renderBranchList);
+$('branchList').addEventListener('change', updateBranchRun);
+$('branchConfirm').addEventListener('input', updateBranchRun);
+$('branchModalClose').addEventListener('click', closeBranchModal);
+$('branchCancel').addEventListener('click', closeBranchModal);
+$('branchModal').addEventListener('click', (e) => { if (e.target === $('branchModal')) closeBranchModal(); });
+$('branchRun').addEventListener('click', async () => {
+  const s = branchState, branch = branchPicked();
+  if (!s || !branch) return;
+  s.busy = true;
+  $('branchRun').textContent = 'Mengirim…';
+  branchError('');
+  updateBranchRun();
+  let r;
+  try {
+    r = await runGitJob('/api/git/switch', s.rel, { branch, confirm: $('branchConfirm').value.trim() }, () => { if (branchState === s) closeBranchModal(); });
+  } catch (e) {
+    if (branchState !== s) return;
+    s.busy = false;
+    $('branchRun').textContent = 'Ganti';
+    branchError(e.message);
+    updateBranchRun();
+    return;
+  }
+  $('gitModalTitle').textContent = `Ganti Branch ${r.ok ? 'Selesai' : 'Gagal'}: ${s.rel} → ${branch}`;
+  $('gitModalBody').textContent = r.output;
+  $('gitModalBody').className = 'modal-body ' + (r.ok ? 'ok' : 'err');
+  $('gitModal').classList.add('open');
+  gitProjects();
+});
+
 let envRel = null;
 async function openEnvModal(rel) {
   envRel = rel;
@@ -3622,6 +3703,8 @@ $('gitList').addEventListener('click', async (e) => {
     if (!wasOpen) menu.classList.add('open');
     return;
   }
+  const branchBtn = e.target.closest('.act-branch');
+  if (branchBtn) { closePullMenus(); openBranchModal(branchBtn.dataset.rel); return; }
   const seedBtn = e.target.closest('.act-seed');
   if (seedBtn) { closePullMenus(); openSeedModal(seedBtn.dataset.rel); return; }
   const logA = e.target.closest('.git-job-log');

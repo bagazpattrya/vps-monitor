@@ -1227,6 +1227,27 @@
   </div>
 </div>
 
+<div class="modal-backdrop" id="branchModal">
+  <div class="modal">
+    <div class="modal-head">
+      <span id="branchModalTitle">Ganti Branch</span>
+      <button class="btn" id="branchModalClose" style="padding:2px 8px">✕</button>
+    </div>
+    <div style="padding:14px 16px;overflow:auto">
+      <div style="font-size:12px;color:var(--mut);margin-bottom:8px">Branch aktif: <code id="branchCurrent">…</code></div>
+      <input type="search" autocomplete="off" data-lpignore="true" data-1p-ignore data-form-type="other" id="branchSearch" class="input" style="width:100%;margin-bottom:8px" placeholder="Cari branch…" aria-label="Cari branch" />
+      <div class="seed-list" id="branchList"></div>
+      <div style="font-size:12px;color:var(--mut);margin-top:8px">Setelah pindah, langkah Update dijalankan (migrate, build, restart). Migration branch lama tidak di-rollback. Tabel atau kolom yang sudah dibuat tetap ada di database.</div>
+      <label id="branchConfirmWrap" style="display:none;font-size:12px;color:var(--mut);margin-top:10px">Ini bukan folder dev. Ketik nama folder untuk konfirmasi: <code id="branchConfirmName"></code><br><input id="branchConfirm" class="input" style="width:100%" autocomplete="off" /></label>
+      <div id="branchErr" role="alert" style="display:none;color:var(--bad);font-size:12px;margin-top:10px"></div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px">
+        <button class="btn" id="branchCancel">Batal</button>
+        <button class="btn-pull" id="branchRun" disabled>Ganti</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <div class="modal-backdrop" id="termModal">
   <div class="modal" style="max-width:860px;width:calc(100% - 32px)">
     <div class="modal-head">
