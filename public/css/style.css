@@ -737,7 +737,7 @@ code {
   gap: 10px;
 }
 @media (max-width: 640px) {
-  .git-group-items { grid-template-columns: 1fr; }
+  .git-group-items { grid-template-columns: minmax(0, 1fr); }
 }
 .git-cat-toggle { display: inline-flex; align-items: center; gap: 6px; background: none; border: 0; padding: 0; color: inherit; font: inherit; cursor: pointer; }
 .git-cat-toggle::before { content: '▾'; color: var(--mut); transition: transform .15s ease; }
@@ -1455,7 +1455,7 @@ body:has(.modal-backdrop.open) .wo-fab { display: none; } /* sembunyi saat drawe
 .wo-msg, .wo-msg td { cursor: default; }
 /* /orders di HP: baris tabel jadi kartu, filter dua kolom, satu area scroll di panel detail. */
 @media (max-width: 720px) {
-  #view-orders { padding-bottom: 72px; } /* baris terakhir tidak tertutup FAB */
+  .container:has(#view-orders) { padding-bottom: 88px; } /* baris terakhir tidak tertutup FAB */
   #view-orders .proc-controls { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; width: 100%; }
   #view-orders .proc-controls > * { min-width: 0; width: 100%; min-height: 40px; }
   #view-orders .input, #woNewModal .input, #woDetailModal .input { font-size: 16px; } /* < 16px: iOS zoom saat fokus */
@@ -1535,3 +1535,71 @@ body:has(.modal-backdrop.open) .wo-fab { display: none; } /* sembunyi saat drawe
 .ts-box .ts-clip { max-width: none; }
 #tsChart svg { display: block; width: 100%; height: 130px; }
 .ts-axis { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--mut); margin-top: 4px; }
+
+/* ---- HP (<= 720px), semua halaman ---- */
+@media (max-width: 720px) {
+  .container { padding: 14px 12px calc(24px + env(safe-area-inset-bottom)); gap: 12px; }
+  .card:not(.chat-card, .console-card) { padding: 16px 14px; }
+  .card { min-width: 0; }
+  .table-wrap { margin: 0 -14px -16px; }
+
+  /* Kontrol: mudah diketuk. Input 16px: di bawah itu iOS zoom saat fokus. */
+  .input, textarea { font-size: 16px; }
+  .input { min-width: 0 !important; min-height: 40px; max-width: 100%; } /* menimpa min-width inline */
+  .btn, .btn-sm, .btn-batch { min-height: 36px; }
+  a.btn-sm { display: inline-flex !important; align-items: center; }
+  .sec-head .proc-controls { width: 100%; gap: 8px; }
+  .sec-head .proc-controls > .input { flex: 1 1 140px; }
+  .sec-head .proc-controls > input[type="search"].input { flex-basis: 100%; }
+  .sec-head .proc-controls > .btn, .sec-head .proc-controls > .btn-sm, .sec-head .proc-controls > .btn-batch { flex: 1 1 auto; justify-content: center; }
+  .tabs { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+  .tabs .tab { flex: 1 0 auto; min-height: 34px; white-space: nowrap; }
+  #view-deploy [style*="grid-template-columns:1fr 1fr"] { grid-template-columns: minmax(0, 1fr) !important; }
+  #view-deploy .input { width: 100%; }
+
+  /* Tabel jadi kartu; label kolom diisi js/mobile-tables.js */
+  .m-cards, .m-cards tbody { display: block; }
+  .m-cards thead { display: none; }
+  .m-cards tbody tr { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 12px; padding: 12px 14px; border-top: 1px solid var(--border); }
+  .m-cards tbody td { flex: 1 1 calc(50% - 6px); min-width: 0; max-width: none; padding: 0; border: 0; text-align: left !important; white-space: normal !important; overflow-wrap: anywhere; }
+  .m-cards td[data-label]:not([data-label=""])::before { content: attr(data-label); display: block; margin-bottom: 2px; color: var(--mut); font-family: var(--font-ui, system-ui, sans-serif); font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+  .m-cards tbody td.cell-sm { flex-basis: calc(33.3% - 8px); }
+  .m-cards tbody td.cell-wide, .m-cards tbody td[colspan] { flex-basis: 100%; }
+  .m-cards tbody td.cell-chk { flex: 0 0 24px !important; width: auto !important; }
+  .m-cards tbody td.cell-empty { display: none; }
+  .table-wrap td input[type="checkbox"], .table-wrap th input[type="checkbox"] { width: 20px !important; height: 20px !important; margin: 0; }
+  .m-cards.sticky-first tbody td:first-child { position: static; background: none; box-shadow: none; }
+  .wo-table tbody tr { padding: 12px 14px; }
+  /* File Explorer: centang, ikon, dan nama dalam satu baris */
+  #fsBreadcrumbs, #fsBookmarks { flex-wrap: wrap; overflow-wrap: anywhere; min-width: 0 !important; }
+  #fsList td:nth-child(2):not([colspan]) { flex: 0 0 22px; }
+  #fsList td:nth-child(3) { flex: 1 1 60%; }
+  #fsList td:nth-child(-n+3)::before { display: none; }
+  /* Kepala tabel hanya tersisa untuk "pilih semua" */
+  :is(.m-cards, .wo-table) thead:not([hidden]):has(input) { display: block; }
+  :is(.m-cards, .wo-table) thead:has(input) tr { display: block; padding: 10px 14px; border-top: 1px solid var(--border); }
+  :is(.m-cards, .wo-table) thead:has(input) th { display: none; }
+  :is(.m-cards, .wo-table) thead th:has(input) { display: flex; align-items: center; gap: 10px; width: auto !important; padding: 0; border: 0; background: none; text-transform: none; }
+  :is(.m-cards, .wo-table) thead th:has(input)::after { content: 'Pilih semua'; font-size: 12.5px; }
+  /* Halaman dengan banyak tabel: daftar panjang scroll sendiri supaya bagian di bawahnya tetap terjangkau */
+  #view-processes .table-wrap, #view-traffic .table-wrap { max-height: 70vh; overflow-y: auto; }
+
+  /* Modal dan drawer hampir selayar penuh */
+  .modal { width: calc(100% - 20px) !important; max-height: 90vh !important; max-height: 90dvh !important; }
+  .drawer { width: 100% !important; }
+  .modal-head { gap: 10px; }
+  .modal-head > .btn { flex: none; min-width: 40px; justify-content: center; }
+  .chat-layout { height: calc(100vh - 124px); height: calc(100dvh - 124px); }
+  .chat-list.open { top: 112px; }
+  .console-gate-box .btn { justify-content: center; min-height: 40px; }
+
+  /* Repo git: nama selebar kartu, tombol di bawahnya */
+  .git-item { flex-wrap: wrap; }
+  .git-info { flex: 1 1 calc(100% - 40px); }
+  .git-name { white-space: normal; overflow-wrap: anywhere; }
+  .pull-split { width: 100%; }
+  .pull-split .btn-pull { flex: 1; justify-content: center; min-height: 38px; }
+  .pull-split .btn-pull-more { min-width: 44px; }
+  .pull-menu button { min-height: 40px; }
+  .console-card { height: calc(100vh - 124px); height: calc(100dvh - 124px); }
+}

@@ -9,6 +9,7 @@
 <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <script src="/js/theme.js"></script>
 <script src="/js/loading.js"></script>
+<script src="/js/mobile-tables.js"></script>
 <meta name="theme-color" content="#090b0e"/>
 <link rel="stylesheet" href="/css/style.css"/>
 </head>
@@ -291,7 +292,7 @@
       <span class="loading-box"><span class="spinner"></span>Loading partitions…</span>
     </div>
 
-    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;margin-bottom:6px">
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:14px;margin-bottom:6px">
       <!-- Key System Directories -->
       <div style="background:var(--bg-elev);border:1px solid var(--border);border-radius:10px;padding:12px 14px">
         <div class="worker-sub" style="margin:0 0 10px">Critical Server Directories</div>

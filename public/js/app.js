@@ -98,6 +98,9 @@ j('/api/me').then(m => {
     if (m.admin && currentView() === 'projects') loadProjects();
     if (m.admin && currentView() === 'processes') { procs(); mysqlQueries(); }
     if (m.admin && currentView() === 'traffic') traffic();
+    // Dibuka langsung / di-refresh: pemuatan pertama berhenti karena isAdmin belum diketahui, jadi ulangi di sini.
+    const late = { backups, users, sites, activity, files: () => loadFs(fsCurrentPath) }[currentView()];
+    if (m.admin && late) late();
   document.body.classList.toggle('no-pull', !m.admin);
 }).catch(() => {});
 
