@@ -1319,7 +1319,6 @@ h3.md-h { font-size: 17px; } h4.md-h { font-size: 15.5px; } h5.md-h { font-size:
 .git-skel-note { display: flex; align-items: center; justify-content: center; gap: 10px; color: var(--mut); font-size: 12px; padding: 4px 0 2px; }
 .git-skel-note .dots i { background: var(--ac); }
 #gitRefresh.is-loading { opacity: .75; }
-.git-list.is-refreshing .git-group { opacity: .55; transition: opacity .15s; pointer-events: none; }
 
 /* ---- Console ---- */
 .console-card { position: relative; padding: 0; overflow: hidden; display: flex; flex-direction: column; height: calc(100vh - 130px); min-height: 360px; }

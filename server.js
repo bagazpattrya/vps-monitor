@@ -21,6 +21,7 @@ const trafficStats = require('./traffic-stats');
 const orchestrator = require('./orchestrator');
 const { setSpikeStatus } = require('./spikes');
 const { openHistory } = require('./history-store');
+const { createCommitCheck } = require('./commit-check');
 const { isSelfSpike, pickAppProcs, splitStatements, mysqlCoverage, parseAccessLog, summarizeSpike, compactHeavy } = require('./spike-context');
 
 const PORT = parseInt(process.env.PORT || '3001', 10);
@@ -4503,21 +4504,14 @@ async function autoPull(rels, scope) {
 }
 
 // Apakah commit sha ada di riwayat HEAD folder rel. Pakai cache scan git (tidak memicu scan sinkron);
-// hasil disimpan per (folder, HEAD, sha) sehingga git hanya jalan lagi kalau HEAD folder berubah.
-const hasCommitCache = new Map();
+// git hanya jalan lagi kalau HEAD folder berubah atau ada sha baru.
+const hasCommit = createCommitCheck(async (full) => (await shOut(gitCmdFor(full, 'rev-list HEAD 2>/dev/null'), 15_000)).split('\n').filter(Boolean));
 function repoHasCommit(rel, sha) {
   if (!/^[0-9a-f]{7,40}$/.test(String(sha))) return false;
   const full = path.normalize(path.join(SCAN_ROOT, String(rel)));
   const g = (gitCache.projects || []).find((x) => x.path === full);
   if (!g || g.broken) return false;
-  const k = `${full}|${g.hash}|${sha}`;
-  if (!hasCommitCache.has(k)) {
-    if (hasCommitCache.size > 5000) hasCommitCache.clear();
-    let ok = false;
-    try { execSync(gitCmdFor(full, `merge-base --is-ancestor ${sha} HEAD`), { timeout: 2000, stdio: 'ignore' }); ok = true; } catch {}
-    hasCommitCache.set(k, ok);
-  }
-  return hasCommitCache.get(k);
+  return hasCommit(full, g.hash, String(sha));
 }
 
 // Antrean WO untuk worker laptop. Aktif untuk worker hanya jika ORCH_WORKER_TOKEN diisi (lihat docs/orchestrator.md).

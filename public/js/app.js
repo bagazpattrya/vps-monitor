@@ -1758,6 +1758,10 @@ function fillGitProjFilter() {
 }
 
 function renderGitProjects() {
+  // Gambar ulang tidak boleh menghilangkan centang dan menu yang sedang terbuka.
+  const checked = new Set([...document.querySelectorAll('#gitList .repo-check:checked')].map(c => c.dataset.rel));
+  const openMenu = document.querySelector('#gitList .pull-menu.open');
+  const openRel = openMenu && openMenu.parentElement.querySelector('.btn-pull').dataset.rel;
   const q = ($('gitSearch').value || '').trim().toLowerCase();
   const rf = $('gitProjFilter').value;
   const filtered = rawGitProjects.filter(r => (!rf || r.remote === rf) && (
@@ -1842,6 +1846,14 @@ function renderGitProjects() {
     `;
   }).join('');
 
+  $('gitList').querySelectorAll('.git-item').forEach(el => {
+    const c = el.querySelector('.repo-check');
+    c.checked = checked.has(c.dataset.rel);
+    if (c.dataset.rel === openRel) el.querySelector('.pull-menu').classList.add('open');
+  });
+  $('gitList').querySelectorAll('.git-group').forEach(g => {
+    g.querySelector('.group-check').checked = [...g.querySelectorAll('.repo-check')].every(c => c.checked);
+  });
   updateBatchButton();
   applyGitJobs();
 }
@@ -1853,31 +1865,37 @@ function gitSkeletonHtml() {
 }
 
 let gitPollTimer = null, gitPollTries = 0, gitLoadRetries = 0;
+let gitSig = ''; // data yang sedang tampil; '' = belum ada daftar (skeleton/error)
 async function gitProjects(fresh = false) {
   const list = $('gitList'), btn = $('gitRefresh');
-  if (btn) btn.classList.add('is-loading');
-  if (!rawGitProjects.length) list.innerHTML = gitSkeletonHtml();
-  else list.classList.add('is-refreshing'); // data lama tetap tampil, redup, sampai scan selesai
+  let scanning = false;
+  clearTimeout(gitPollTimer);
+  if (btn) btn.classList.add('is-loading'); // satu-satunya tanda scan; daftar lama tetap tampil dan bisa dipakai
+  if (!gitSig) list.innerHTML = gitSkeletonHtml();
   try {
     const d = await j('/api/git/projects' + (fresh ? '?fresh=1' : ''));
-    rawGitProjects = d.projects || [];
     // Server masih scan di belakang -> ambil ulang tiap 1 dtk (maks 30x) sampai selesai.
     clearTimeout(gitPollTimer);
-    if (d.refreshing && gitPollTries++ < 30) gitPollTimer = setTimeout(() => { if (currentView() === 'git') gitProjects(); }, 1000);
+    scanning = !!d.refreshing && gitPollTries++ < 30 && currentView() === 'git';
+    if (scanning) gitPollTimer = setTimeout(() => { if (currentView() === 'git') gitProjects(); else if (btn) btn.classList.remove('is-loading'); }, 1000);
     else gitPollTries = 0;
-    fillGitProjFilter();
-    scanRootDir = d.scanRoot || '';
-    renderGitProjects();
     gitLoadRetries = 0;
+    // Data sama: jangan gambar ulang (penyebab daftar berkedip tiap detik selama scan).
+    const sig = JSON.stringify([d.projects, d.scanRoot]);
+    if (sig === gitSig) return;
+    rawGitProjects = d.projects || [];
+    scanRootDir = d.scanRoot || '';
+    fillGitProjFilter();
+    renderGitProjects();
+    gitSig = sig;
   } catch (e) {
     // Server bisa sedang restart (mis. setelah update diri sendiri): coba lagi otomatis, jangan berhenti di error.
     const retry = gitLoadRetries++ < 8 && currentView() === 'git';
     console.error('[git] gagal memuat/menggambar daftar', e);
-    $('gitList').innerHTML = `<span style="color:var(--bad);font-size:12px">Failed loading git projects: ${escHtml(String((e && e.message) || e))}${retry ? ' — mencoba lagi…' : ''}</span>`;
+    if (!gitSig) $('gitList').innerHTML = `<span style="color:var(--bad);font-size:12px">Failed loading git projects: ${escHtml(String((e && e.message) || e))}${retry ? ' — mencoba lagi…' : ''}</span>`;
     if (retry) setTimeout(() => { if (currentView() === 'git') gitProjects(); }, 2500);
   } finally {
-    list.classList.remove('is-refreshing');
-    if (btn) btn.classList.remove('is-loading');
+    if (btn && !scanning) btn.classList.remove('is-loading');
   }
 }
 
@@ -1997,6 +2015,8 @@ async function doBatchPull() {
   $('gitModalBody').className = 'modal-body ' + (okCount === results.length ? 'ok' : 'err');
   $('gitModal').classList.add('open');
 
+  document.querySelectorAll('.git-check:checked').forEach(c => { c.checked = false; }); // jangan sampai ter-update dua kali
+  updateBatchButton();
   gitProjects();
 }
 
@@ -3332,7 +3352,7 @@ $('gitProjFilter').addEventListener('change', () => { try { localStorage.setItem
 
 $('gitRefresh').addEventListener('click', () => {
   if ($('gitRefresh').classList.contains('is-loading')) return;
-  rawGitProjects = [];
+  gitSig = '';
   gitProjects(true);
 });
 
