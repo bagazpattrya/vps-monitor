@@ -20,6 +20,7 @@ const { validBranch, listBranches, switchBranch } = require('./git-branch');
 const trafficStats = require('./traffic-stats');
 const orchestrator = require('./orchestrator');
 const { setSpikeStatus } = require('./spikes');
+const { openHistory } = require('./history-store');
 const { isSelfSpike, pickAppProcs, splitStatements, mysqlCoverage, parseAccessLog, summarizeSpike, compactHeavy } = require('./spike-context');
 
 const PORT = parseInt(process.env.PORT || '3001', 10);
@@ -27,7 +28,8 @@ const HOST = process.env.HOST || '127.0.0.1';
 const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const DATA_DIR = path.join(ROOT, 'data');
-const HISTORY_FILE = path.join(DATA_DIR, 'history.json');
+const HISTORY_FILE = path.join(DATA_DIR, 'history.jsonl');
+const HISTORY_LEGACY_FILE = path.join(DATA_DIR, 'history.json'); // format lama, hanya dibaca saat migrasi
 const ACTIVITY_FILE = path.join(DATA_DIR, 'activity.jsonl');
 const MAX_ACTIVITY = 5000;
 const SAMPLE_INTERVAL_MS = 10_000;
@@ -47,13 +49,8 @@ const GLOBAL_HIDDEN_KEYWORDS = String(process.env.HIDDEN_PROJECT_KEYWORDS || '')
 
 if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
 
-let history = [];
-try {
-  if (fs.existsSync(HISTORY_FILE)) {
-    const raw = JSON.parse(fs.readFileSync(HISTORY_FILE, 'utf8'));
-    if (Array.isArray(raw)) history = raw.slice(-MAX_POINTS);
-  }
-} catch { history = []; }
+const historyStore = openHistory(HISTORY_FILE, HISTORY_LEGACY_FILE, MAX_POINTS);
+let history = historyStore.points;
 
 let processSpikes = [];
 let projHist = []; // rata-rata CPU per project, bucket per jam (24 jam)
@@ -205,19 +202,29 @@ getDiskIO(); // prime first reading
 // ---- storage breakdown collector ----
 let storageCache = { time: 0, data: null };
 
-function getStorageBreakdown(force = false) {
-  const now = Date.now();
-  if (!force && storageCache.data && (now - storageCache.time < 60_000)) {
-    return storageCache.data;
-  }
+let storageScan = null;
 
+// Seperti execSync(...).toString() (gagal/timeout -> throw), tapi tidak memblokir event loop.
+async function shOut(cmd, timeout) {
+  const r = await runCmd(cmd, { timeout });
+  if (!r.ok) throw new Error(r.error);
+  return r.output;
+}
+
+async function getStorageBreakdown(force = false) {
+  if (!force && storageCache.data && (Date.now() - storageCache.time < 60_000)) return storageCache.data;
+  if (!storageScan) storageScan = scanStorage().finally(() => { storageScan = null; }); // permintaan bersamaan berbagi satu scan
+  return storageScan;
+}
+
+async function scanStorage() {
   // 1. Partitions & Mounts
   const mounts = [];
   try {
-    const lines = execSync('df -k -P 2>/dev/null', { timeout: 4000 }).toString().trim().split('\n').slice(1);
+    const lines = (await shOut('df -k -P 2>/dev/null', 4000)).trim().split('\n').slice(1);
     const inodesMap = {};
     try {
-      const iLines = execSync('df -i -P 2>/dev/null', { timeout: 4000 }).toString().trim().split('\n').slice(1);
+      const iLines = (await shOut('df -i -P 2>/dev/null', 4000)).trim().split('\n').slice(1);
       for (const il of iLines) {
         const parts = il.trim().split(/\s+/);
         if (parts.length >= 6) {
@@ -265,7 +272,7 @@ function getStorageBreakdown(force = false) {
   for (const d of candidateDirs) {
     if (!fs.existsSync(d)) continue;
     try {
-      const duOut = execSync(`du -sk "${d}" 2>/dev/null`, { timeout: 4000 }).toString().trim().split(/\s+/);
+      const duOut = (await shOut(`du -sk "${d}" 2>/dev/null`, 4000)).trim().split(/\s+/);
       const bytes = (parseInt(duOut[0], 10) || 0) * 1024;
       dirs.push({ path: d, bytes });
     } catch {}
@@ -275,16 +282,16 @@ function getStorageBreakdown(force = false) {
   // 3. Project breakdown under SCAN_ROOT
   const projects = [];
   try {
-    const list = getGitProjects();
+    const list = await getGitProjectsAsync();
     for (const p of list.slice(0, 15)) {
       try {
-        const duOut = execSync(`du -sk "${p.path}" 2>/dev/null`, { timeout: 3000 }).toString().trim().split(/\s+/);
+        const duOut = (await shOut(`du -sk "${p.path}" 2>/dev/null`, 3000)).trim().split(/\s+/);
         const totalBytes = (parseInt(duOut[0], 10) || 0) * 1024;
         let storageLogsBytes = 0;
         const logDir = path.join(p.path, 'storage', 'logs');
         if (fs.existsSync(logDir)) {
           try {
-            const lOut = execSync(`du -sk "${logDir}" 2>/dev/null`, { timeout: 2000 }).toString().trim().split(/\s+/);
+            const lOut = (await shOut(`du -sk "${logDir}" 2>/dev/null`, 2000)).trim().split(/\s+/);
             storageLogsBytes = (parseInt(lOut[0], 10) || 0) * 1024;
           } catch {}
         }
@@ -302,7 +309,7 @@ function getStorageBreakdown(force = false) {
   // 4. System Caches (journald, apt archives, docker)
   let journaldBytes = null;
   try {
-    const jOut = execSync('journalctl --disk-usage 2>/dev/null', { timeout: 2000 }).toString();
+    const jOut = await shOut('journalctl --disk-usage 2>/dev/null', 2000);
     const m = jOut.match(/take up\s+([0-9.]+)([KMGT]?)/i);
     if (m) {
       const val = parseFloat(m[1]);
@@ -315,7 +322,7 @@ function getStorageBreakdown(force = false) {
   let aptCacheBytes = null;
   if (fs.existsSync('/var/cache/apt/archives')) {
     try {
-      const du = execSync('du -sk /var/cache/apt/archives 2>/dev/null', { timeout: 2000 }).toString().trim().split(/\s+/);
+      const du = (await shOut('du -sk /var/cache/apt/archives 2>/dev/null', 2000)).trim().split(/\s+/);
       aptCacheBytes = (parseInt(du[0], 10) || 0) * 1024;
     } catch {}
   }
@@ -323,7 +330,7 @@ function getStorageBreakdown(force = false) {
   let dockerBytes = null;
   if (fs.existsSync('/var/lib/docker')) {
     try {
-      const du = execSync('du -sk /var/lib/docker 2>/dev/null', { timeout: 2000 }).toString().trim().split(/\s+/);
+      const du = (await shOut('du -sk /var/lib/docker 2>/dev/null', 2000)).trim().split(/\s+/);
       dockerBytes = (parseInt(du[0], 10) || 0) * 1024;
     } catch {}
   }
@@ -334,7 +341,7 @@ function getStorageBreakdown(force = false) {
     const scanPaths = ['/var/log'];
     if (SCAN_ROOT && fs.existsSync(SCAN_ROOT)) scanPaths.push(SCAN_ROOT);
     const cmd = `find ${scanPaths.map(x => `"${x}"`).join(' ')} -maxdepth 5 -type f -name '*.log*' -size +2M -printf '%s %p\\n' 2>/dev/null | sort -nr | head -n 12`;
-    const out = execSync(cmd, { timeout: 3000 }).toString().trim();
+    const out = (await shOut(cmd, 3000)).trim();
     if (out) {
       for (const l of out.split('\n')) {
         const parts = l.trim().split(/\s+/);
@@ -350,7 +357,7 @@ function getStorageBreakdown(force = false) {
   } catch {}
 
   const result = {
-    time: now,
+    time: Date.now(),
     mounts,
     dirs,
     projects,
@@ -363,7 +370,7 @@ function getStorageBreakdown(force = false) {
     largeLogs,
     io: getDiskIO(),
   };
-  storageCache = { time: now, data: result };
+  storageCache = { time: result.time, data: result };
   return result;
 }
 
@@ -2444,9 +2451,7 @@ sample();
 setInterval(sample, SAMPLE_INTERVAL_MS);
 sampleProcesses();
 setInterval(sampleProcesses, PROC_INTERVAL_MS);
-setInterval(() => {
-  try { fs.writeFileSync(HISTORY_FILE + '.tmp', JSON.stringify(history.slice(-MAX_POINTS))); fs.renameSync(HISTORY_FILE + '.tmp', HISTORY_FILE); } catch {}
-}, 60_000);
+setInterval(() => historyStore.flush(history), 60_000);
 
 // ---- http ----
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml' };
@@ -4778,7 +4783,7 @@ async function handleRequest(req, res) {
   }
   if (p === '/api/storage') {
     const force = url.searchParams.get('force') === '1' && session.admin; // du berat: hanya admin
-    const s = getStorageBreakdown(force);
+    const s = await getStorageBreakdown(force);
     if (!hiddenKeywordsFor(session).length) return send(res, 200, JSON.stringify(s));
     return send(res, 200, JSON.stringify({
       ...s,
