@@ -8,7 +8,6 @@
 <script src="/js/theme.js"></script>
 <script src="/js/loading.js"></script>
 <meta name="theme-color" content="#090b0e"/>
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css"/>
 <link rel="stylesheet" href="/css/style.css"/>
 </head>
 <body>
@@ -89,9 +88,9 @@
         <div class="proc-controls">
           <select id="woProjectFilter" class="input" title="Filter project"><option value="">Semua project</option></select>
           <button class="btn-sm" id="woProjLink" style="display:none" title="Atur folder VPS &amp; website untuk project terpilih">Folder VPS</button>
-          <select id="woComplexFilter" class="input" title="Filter kompleksitas (flag dari agent)"><option value="">Semua kompleksitas</option><option value="complex">Complex</option><option value="simple">Simple</option><option value="none">Belum di-flag</option></select>
+          <select id="woComplexFilter" class="input" title="Filter kompleksitas (flag dari agent)"><option value="">Kompleksitas</option><option value="complex">Complex</option><option value="simple">Simple</option><option value="none">Belum di-flag</option></select>
           <select id="woFilter" class="input" title="Filter status">
-            <option value="">Semua</option>
+            <option value="">Semua status</option>
             <option value="active">Aktif (PENDING / IN_PROGRESS)</option>
             <option value="COMPLETED">COMPLETED</option>
             <option value="NEEDS_REVIEW">NEEDS_REVIEW</option>
@@ -110,7 +109,7 @@
       </div>
       <div class="wo-budget" id="woBudget"></div>
       <div class="table-wrap">
-        <table>
+        <table class="wo-table">
           <thead>
             <tr>
               <th style="width:28px"><input type="checkbox" id="woCheckAll" title="Pilih semua yang bisa dihapus"></th>
@@ -123,7 +122,7 @@
               <th style="width:170px">Aksi</th>
             </tr>
           </thead>
-          <tbody id="woList"><tr><td colspan="8" style="color:var(--mut)"><span class="spin"></span>Memuat Work Order…</td></tr></tbody>
+          <tbody id="woList"><tr class="wo-msg"><td colspan="8" role="status" aria-label="Memuat Work Order"><div class="skel-line w40"></div><div class="skel-line w80"></div><div class="skel-line w60"></div><div class="skel-line w40"></div><div class="skel-line w80"></div><div class="skel-line w60"></div><div class="skel-line w40"></div><div class="skel-line w80"></div><div class="skel-line w60"></div></td></tr></tbody>
         </table>
       </div>
     </div>
@@ -205,8 +204,6 @@
   <img id="woImgBig" alt="lampiran" style="max-width:94vw;max-height:92vh;border-radius:8px">
 </div>
 
-<script defer src="https://cdn.jsdelivr.net/npm/jquery@3.7.1/dist/jquery.min.js"></script>
-<script defer src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
 <script defer src="/js/orders.js"></script>
 <script defer src="/js/sidebar-nav.js"></script>
 <script defer src="/js/nav-search.js"></script>

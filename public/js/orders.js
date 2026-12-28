@@ -33,6 +33,7 @@ const fmtTime = iso => (iso ? new Date(iso).toLocaleString() : '—');
 const fmtUsd = n => (n || n === 0 ? '$' + Number(n).toFixed(3) : '—');
 const short = (s, n) => (String(s).length > n ? String(s).slice(0, n) + '…' : String(s));
 
+const firstLoad = load(); // paralel dengan /api/me; server tetap menolak yang bukan admin
 j_me();
 function j_me() {
   fetch('/api/me').then(r => {
@@ -48,7 +49,7 @@ function j_me() {
     ['Backups', 'Sites', 'Deploy', 'Activity', 'Errors', 'Chat', 'Orders'].forEach(n => { if ($('navLink' + n)) $('navLink' + n).style.display = ''; });
     if (m.superadmin) ['Users', 'Files', 'Console'].forEach(n => { if ($('navLink' + n)) $('navLink' + n).style.display = ''; });
     $('pm2RestartBtn').style.display = '';
-    load().then(syncPanel); // /orders?wo=ID langsung membuka detailnya
+    firstLoad.then(() => { syncPanel(); initSelect2(); }); // /orders?wo=ID langsung membuka detailnya
     let polling = false; // jaringan lambat: jangan menumpuk request
     refreshTimer = setInterval(() => { if (document.hidden || polling) return; polling = true; load().finally(() => { polling = false; }); }, 5000);
   }).catch(() => {});
@@ -99,6 +100,12 @@ $('pm2RestartBtn').onclick = async () => {
   }
 };
 
+let loaded = false, listHtml = '';
+// Data sama = DOM tidak disentuh, supaya poll tidak mengganggu scroll/ketukan di HP.
+function setList(html) {
+  if (html !== listHtml) $('woList').innerHTML = listHtml = html;
+}
+
 async function load() {
   try {
     const d = await api('GET', '/api/wo?limit=200');
@@ -111,10 +118,13 @@ async function load() {
       gitAt = Date.now();
       api('GET', '/api/git/projects').then(g => { gitList = g.projects || []; render(); }).catch(() => { gitAt = 0; });
     }
-    $('woBudget').textContent = `Biaya hari ini: ${fmtUsd(d.cost_today_usd)} dari batas harian $${d.daily_budget_usd}. Angka biaya dari total_cost_usd yang dilaporkan worker (notional jika memakai login subscription).`;
+    $('woBudget').textContent = `Biaya hari ini: ${fmtUsd(d.cost_today_usd)} dari batas harian $${d.daily_budget_usd}.`;
+    loaded = true;
     render();
   } catch (e) {
-    $('woList').innerHTML = `<tr><td colspan="8" style="color:var(--bad)">${escHtml(e.message)}</td></tr>`;
+    // Poll gagal (sinyal putus): daftar terakhir tetap tampil.
+    if (loaded) $('woBudget').textContent = `Gagal memperbarui: ${e.message}. Menampilkan data terakhir.`;
+    else setList(`<tr class="wo-msg"><td colspan="8" style="color:var(--bad)">${escHtml(e.message)}</td></tr>`);
   }
 }
 
@@ -130,31 +140,32 @@ function render() {
   [...selected].forEach(id => { const w = orders.find(x => x.id === id); if (!w || !canDelete(w)) selected.delete(id); });
   syncSel();
   if (!rows.length) {
-    $('woList').innerHTML = `<tr><td colspan="8" style="color:var(--mut)">${orders.length ? 'Tidak ada yang cocok dengan filter.' : 'Belum ada Work Order. Klik “+ Work Order”.'}</td></tr>`;
+    setList(`<tr class="wo-msg"><td colspan="8" style="color:var(--mut)">${orders.length ? 'Tidak ada yang cocok dengan filter.' : 'Belum ada Work Order. Ketuk tombol +.'}</td></tr>`);
     return;
   }
   const row = w => `<tr data-id="${escHtml(w.id)}">
-    <td>${canDelete(w) ? `<input type="checkbox" class="wo-chk" data-id="${escHtml(w.id)}"${selected.has(w.id) ? ' checked' : ''}>` : ''}</td>
-    <td><code>${escHtml(w.id)}</code></td>
-    <td><span class="wo-st ${escHtml(w.status)}">${escHtml(w.status)}</span>${ACTIVE.includes(w.status) ? ` <span class="wo-pr ${escHtml(w.priority)}" title="Prioritas antrean">${escHtml(w.priority)}</span>` : ''}${cx(w) !== 'none' ? ` <span class="wo-cx ${cx(w)}">${cx(w)}</span>` : ''}${w.mode === 'analyze' ? ' <span class="wo-pr" title="Mode analisa: tanpa perubahan kode">analisa</span>' : ''}</td>
-    <td>${escHtml(w.project_key)}</td>
+    <td class="wo-c-chk">${canDelete(w) ? `<input type="checkbox" class="wo-chk" data-id="${escHtml(w.id)}"${selected.has(w.id) ? ' checked' : ''}>` : ''}</td>
+    <td class="wo-c-id"><code>${escHtml(w.id)}</code></td>
+    <td class="wo-c-st"><span class="wo-st ${escHtml(w.status)}">${escHtml(w.status)}</span>${ACTIVE.includes(w.status) ? ` <span class="wo-pr ${escHtml(w.priority)}" title="Prioritas antrean">${escHtml(w.priority)}</span>` : ''}${cx(w) !== 'none' ? ` <span class="wo-cx ${cx(w)}">${cx(w)}</span>` : ''}${w.mode === 'analyze' ? ' <span class="wo-pr" title="Mode analisa: tanpa perubahan kode">analisa</span>' : ''}</td>
+    <td class="wo-c-proj">${escHtml(w.project_key)}</td>
     <td class="wo-ctx" title="${escHtml(w.context)}">${escHtml(w.context)}</td>
-    <td>${fmtUsd(w.cost_usd)}</td>
-    <td>${escHtml(fmtTime(w.created_at))}</td>
+    <td class="wo-c-cost">${fmtUsd(w.cost_usd)}</td>
+    <td class="wo-c-date">${escHtml(fmtTime(w.created_at))}</td>
     <td class="wo-acts">${rowActions(w)}</td>
   </tr>`;
   const g = $('woGroup').value;
-  if (!g) { $('woList').innerHTML = rows.map(row).join(''); return; }
+  if (!g) { setList(rows.map(row).join('')); return; }
   const key = w => (g === 'project' ? w.project_key : w.status);
   const groups = new Map();
   rows.forEach(w => { if (!groups.has(key(w))) groups.set(key(w), []); groups.get(key(w)).push(w); });
-  $('woList').innerHTML = [...groups].sort((a, b) => a[0].localeCompare(b[0])).map(([k, list]) =>
-    `<tr class="wo-grp"><td colspan="8"><strong>${escHtml(k)}</strong> <span style="color:var(--mut)">· ${list.length}</span>${g === 'project' ? ` <button class="btn-sm" data-plink="${escHtml(k)}" style="margin-left:8px">Folder VPS</button>` : ''}</td></tr>` + list.map(row).join('')).join('');
+  setList([...groups].sort((a, b) => a[0].localeCompare(b[0])).map(([k, list]) =>
+    `<tr class="wo-grp"><td colspan="8"><strong>${escHtml(k)}</strong> <span style="color:var(--mut)">· ${list.length}</span>${g === 'project' ? ` <button class="btn-sm" data-plink="${escHtml(k)}" style="margin-left:8px">Folder VPS</button>` : ''}</td></tr>` + list.map(row).join('')).join(''));
 }
 
 function syncSel() {
   $('woDelSel').style.display = selected.size ? '' : 'none';
   $('woDelSel').textContent = `Hapus terpilih (${selected.size})`;
+  document.querySelectorAll('.wo-chk').forEach(c => { c.checked = selected.has(c.dataset.id); }); // setList bisa melewati DOM
   const del = shown.filter(w => canDelete(w));
   $('woCheckAll').checked = del.length > 0 && del.every(w => selected.has(w.id));
 }
@@ -230,7 +241,12 @@ function projLink(key) {
 }
 $('woProjLink').addEventListener('click', () => projLink($('woProjectFilter').value));
 $('woComplexFilter').addEventListener('change', render);
-$('woRefresh').addEventListener('click', load);
+$('woRefresh').addEventListener('click', async () => {
+  const b = $('woRefresh');
+  b.disabled = true; b.textContent = '↻ Memuat…';
+  await load();
+  b.disabled = false; b.textContent = '↻ Refresh';
+});
 try { $('woGroup').value = localStorage.getItem('woGroup') || ''; } catch { /* storage diblokir */ }
 $('woGroup').addEventListener('change', () => { try { localStorage.setItem('woGroup', $('woGroup').value); } catch { /* abaikan */ } render(); });
 $('woSelDone').addEventListener('click', () => { shown.filter(w => canDelete(w)).forEach(w => selected.add(w.id)); render(); });
@@ -263,11 +279,14 @@ function kv(rows) {
 
 // Daftar tidak membawa patch/log (ringan untuk polling), jadi detail diambil saat dibuka.
 let detailSeq = 0; // respons lama tidak boleh menimpa detail yang dibuka belakangan / sudah ditutup
+const DETAIL_SKEL = '<div class="skel-line w40"></div><div class="skel-line w80"></div><div class="skel-line w60"></div><div class="skel wo-skel-box"></div>';
 async function openDetail(id) {
   const seq = ++detailSeq;
   pushPanel(id);
   $('woDetailTitle').textContent = id;
-  $('woDetailBody').innerHTML = '<div class="wo-load" role="status">Memuat detail…</div>';
+  const known = orders.find(x => x.id === id); // ringkasan dari daftar tampil dulu, sisanya menyusul
+  if (known) renderDetail(known, true);
+  else $('woDetailBody').innerHTML = `<div role="status" aria-label="Memuat detail">${DETAIL_SKEL}</div>`;
   $('woDetailBody').scrollTop = 0;
   $('woDetailModal').classList.add('open');
   try {
@@ -317,13 +336,13 @@ function watchImgs(root) {
 }
 
 // Urutan: ringkasan, permintaan, hasil (screenshot dulu), lalu data teknis yang dilipat. Tombol aksi menempel di bawah.
-function renderDetail(w) {
+function renderDetail(w, partial) {
   const r = w.result || {};
   const t = r.tokens || {};
   let h = kv([
     ['Status', `<span class="wo-st ${escHtml(w.status)}">${escHtml(w.status)}</span>`, true],
     ['Project', w.project_key],
-    ['Prioritas', QUEUED.includes(w.status)
+    ['Prioritas', !partial && QUEUED.includes(w.status)
       ? `<select id="woPrioEdit" class="input">${PRIORITIES.map(p => `<option value="${p}"${p === w.priority ? ' selected' : ''}>${p}</option>`).join('')}</select> <span id="woPrioErr" style="color:var(--bad)"></span>`
       : escHtml(w.priority), true],
     ['Dibuat', fmtTime(w.created_at) + (w.created_by ? ' · ' + w.created_by : '')],
@@ -334,6 +353,7 @@ function renderDetail(w) {
     ['Merge', w.merge ? `${w.merge.status}${w.merge.target ? ' → ' + w.merge.target : ''}${w.merge.sha ? ' @ ' + w.merge.sha.slice(0, 10) : ''}` : ''],
   ]);
   h += `<div class="wo-lbl">Context</div><div class="wo-pre">${escHtml(w.context)}</div>`;
+  if (partial) { $('woDetailBody').innerHTML = `${h}<div role="status" aria-label="Memuat detail">${DETAIL_SKEL}</div>`; return; }
   if ((w.goals || []).length) h += `<div class="wo-lbl">Goals</div><div class="wo-pre">${escHtml(w.goals.map((g, i) => `${i + 1}. ${g}`).join('\n'))}</div>`;
   if ((w.files_hint || []).length) h += `<div class="wo-lbl">File untuk dimulai</div><div class="wo-pre">${escHtml(w.files_hint.join('\n'))}</div>`;
   if ((w.images || []).length) h += `<div class="wo-lbl">Lampiran</div><div class="chat-thumbs">${w.images.map(n => imgBox(`/api/wo/${encodeURIComponent(w.id)}/img/${encodeURIComponent(n)}`, 'thumb', 'lampiran')).join('')}</div>`;
@@ -699,7 +719,7 @@ function fillProjects() {
     sel.innerHTML = '<option value="">— pilih project —</option>' + projects.map(p => `<option value="${escHtml(p.key)}">${escHtml(p.key)}</option>`).join('');
     sel.value = projects.some(p => p.key === keep) ? keep : '';
   }
-  jQuery(sel).trigger('change.select2'); // sinkronkan tampilan Select2 tanpa memicu handler change
+  if (window.jQuery) jQuery(sel).trigger('change.select2'); // sinkronkan tampilan Select2 tanpa memicu handler change
   projectNote(); dbPicker();
 }
 function projectNote() {
@@ -722,9 +742,24 @@ function dbLast() {
   $('woDbSync').checked = !at || Date.now() - at > info.ttl_hours * 3600e3;
   $('woDbLast').textContent = at ? `Backup DB lokal terakhir: ${new Date(at).toLocaleString()}` : 'Belum pernah di-backup ke lokal.';
 }
-// Select2: dropdown project yang bisa diketik untuk dicari.
-jQuery('#woProject').select2({ width: '100%', placeholder: '— pilih project —', dropdownParent: jQuery('#woNewModal') });
-jQuery('#woProject').on('change', () => { try { localStorage.setItem('woProject', $('woProject').value); } catch { /* abaikan */ } projectNote(); dbPicker(); });
+const onProject = () => { try { localStorage.setItem('woProject', $('woProject').value); } catch { /* abaikan */ } projectNote(); dbPicker(); };
+$('woProject').addEventListener('change', onProject);
+// Select2 (project bisa diketik untuk dicari) dimuat setelah daftar tampil: CDN lambat/mati tidak menahan halaman,
+// dan select bawaan tetap berfungsi.
+async function initSelect2() {
+  const CDN = 'https://cdn.jsdelivr.net/npm/';
+  const add = (tag, props) => new Promise((ok, no) => { document.head.appendChild(Object.assign(document.createElement(tag), props, { onload: ok, onerror: no })); });
+  try {
+    await add('script', { src: CDN + 'jquery@3.7.1/dist/jquery.min.js' });
+    await Promise.all([
+      add('script', { src: CDN + 'select2@4.1.0-rc.0/dist/js/select2.min.js' }),
+      add('link', { rel: 'stylesheet', href: CDN + 'select2@4.1.0-rc.0/dist/css/select2.min.css' }),
+    ]);
+  } catch { return; }
+  // CSS CDN masuk setelah style.css: pindahkan ke depan supaya tema kita tetap menang.
+  document.head.prepend(document.querySelector('link[href*="select2"]'));
+  jQuery('#woProject').select2({ width: '100%', placeholder: '— pilih project —', dropdownParent: jQuery('#woNewModal') }).on('change', onProject);
+}
 $('woDb').addEventListener('change', dbLast);
 
 // Deploy WO MERGED. Satu project bisa terhubung ke banyak folder VPS (satu repo GitHub di-clone ke banyak folder).

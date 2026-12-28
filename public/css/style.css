@@ -1451,6 +1451,41 @@ body:has(.modal-backdrop.open) .wo-fab { display: none; } /* sembunyi saat drawe
 .wo-acts { white-space: nowrap; }
 .wo-acts .btn-sm { margin-right: 4px; }
 .send-btn.stop { background: var(--bad); font-size: 13px; }
+.wo-skel-box { height: 160px; margin-top: 14px; }
+.wo-msg, .wo-msg td { cursor: default; }
+/* /orders di HP: baris tabel jadi kartu, filter dua kolom, satu area scroll di panel detail. */
+@media (max-width: 720px) {
+  #view-orders { padding-bottom: 72px; } /* baris terakhir tidak tertutup FAB */
+  #view-orders .proc-controls { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; width: 100%; }
+  #view-orders .proc-controls > * { min-width: 0; width: 100%; min-height: 40px; }
+  #view-orders .input, #woNewModal .input, #woDetailModal .input { font-size: 16px; } /* < 16px: iOS zoom saat fokus */
+  #woNewModal .drawer { max-width: 100%; }
+  .wo-table, .wo-table tbody { display: block; }
+  .wo-table thead { display: none; }
+  .wo-table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px; padding: 12px 18px; border-top: 1px solid var(--border); }
+  .wo-table td { padding: 0; border: 0; white-space: normal; }
+  .wo-table .wo-msg, .wo-table .wo-grp, .wo-table .wo-msg td, .wo-table .wo-grp td { display: block; }
+  .wo-table .wo-grp { background: var(--row-alt); }
+  .wo-table .wo-grp td { background: none; }
+  .wo-table .wo-c-st { grid-area: 1 / 1; }
+  .wo-table .wo-c-chk { grid-area: 1 / 2; justify-self: end; }
+  .wo-table .wo-c-chk input { width: 20px; height: 20px; margin: 0; }
+  .wo-table .wo-ctx { grid-area: 2 / 1 / auto / -1; max-width: none; font-size: 14px; line-height: 1.4; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  .wo-table .wo-c-proj { grid-area: 3 / 1; color: var(--mut); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .wo-table .wo-c-date { grid-area: 3 / 2; color: var(--mut); }
+  .wo-table .wo-c-id { grid-area: 4 / 1; }
+  .wo-table .wo-c-cost { grid-area: 4 / 2; color: var(--mut); text-align: right; }
+  .wo-table .wo-acts { grid-area: 5 / 1 / auto / -1; }
+  .wo-table .wo-acts:empty { display: none; }
+  .wo-table .wo-acts .btn-sm, #woDetailModal .btn-sm { min-height: 36px; padding: 4px 14px; font-size: 13px; }
+  #woDetailClose, #woNewClose { min-width: 40px; min-height: 40px; justify-content: center; }
+  #woNewModal .wo-row { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+  #woNewModal .wo-row .input { width: 100% !important; min-width: 0; } /* menimpa lebar inline */
+  #woNewSubmit { min-height: 40px; padding: 4px 16px; font-size: 13px; }
+  .wo-detail .wo-pre { max-height: none; }
+  .wo-detail .wo-fold .wo-pre { max-height: 60vh; }
+  .wo-detail .wo-patch { white-space: pre; word-break: normal; } /* geser ke samping, baris kode tidak patah */
+}
 
 /* Select2 (form WO) mengikuti tema */
 .select2-container--default .select2-selection--single { background: var(--bg-elev); border: 1px solid var(--border); border-radius: 8px; height: 34px; }
