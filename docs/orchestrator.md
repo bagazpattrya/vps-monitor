@@ -3,6 +3,8 @@
 Server hanya menyimpan antrean dan hasil. Agent (`claude -p`) jalan di laptop lewat `worker.js`.
 Data: `data/work-orders.json` (500 WO terakhir), screenshot di `data/wo-shots/` (dihapus setelah 30 hari).
 
+`GET /api/wo` (daftar) tidak membawa `result.patch`, `logs`, `analysis`, `diff_stat`, dan `detail` pull yang sukses; ambil lewat `GET /api/wo/:id`.
+
 ## Pasang
 1. `.env`: `ORCH_WORKER_TOKEN=$(openssl rand -hex 32)`. Tanpa ini endpoint worker mati (503).
 2. Terapkan blok `location /api/wo/` dari `server.microspace.id.conf` ke vhost, lalu `nginx -t && systemctl reload nginx`.

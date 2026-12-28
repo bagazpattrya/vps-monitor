@@ -2463,8 +2463,8 @@ const SEC_HEADERS = {
   'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'self'; base-uri 'self'; form-action 'self'",
 };
 
-function send(res, code, body, type = 'application/json') {
-  res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store', ...SEC_HEADERS });
+function send(res, code, body, type = 'application/json', cache = 'no-store') {
+  res.writeHead(code, { 'Content-Type': type, 'Cache-Control': cache, ...SEC_HEADERS });
   res.end(body);
 }
 

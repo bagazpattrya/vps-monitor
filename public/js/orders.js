@@ -48,8 +48,9 @@ function j_me() {
     ['Backups', 'Sites', 'Deploy', 'Activity', 'Errors', 'Chat', 'Orders'].forEach(n => { if ($('navLink' + n)) $('navLink' + n).style.display = ''; });
     if (m.superadmin) ['Users', 'Files', 'Console'].forEach(n => { if ($('navLink' + n)) $('navLink' + n).style.display = ''; });
     $('pm2RestartBtn').style.display = '';
-    load();
-    refreshTimer = setInterval(() => { if (!document.hidden) load(); }, 5000);
+    load().then(syncPanel); // /orders?wo=ID langsung membuka detailnya
+    let polling = false; // jaringan lambat: jangan menumpuk request
+    refreshTimer = setInterval(() => { if (document.hidden || polling) return; polling = true; load().finally(() => { polling = false; }); }, 5000);
   }).catch(() => {});
 }
 
@@ -106,7 +107,10 @@ async function load() {
     links = d.links || {};
     fillProjects();
     // isDev tiap folder, untuk label dev/produksi di rowActions. Cache server 30 detik.
-    api('GET', '/api/git/projects').then(g => { gitList = g.projects || []; render(); }).catch(() => {});
+    if (Date.now() - gitAt > 30000) {
+      gitAt = Date.now();
+      api('GET', '/api/git/projects').then(g => { gitList = g.projects || []; render(); }).catch(() => { gitAt = 0; });
+    }
     $('woBudget').textContent = `Biaya hari ini: ${fmtUsd(d.cost_today_usd)} dari batas harian $${d.daily_budget_usd}. Angka biaya dari total_cost_usd yang dilaporkan worker (notional jika memakai login subscription).`;
     render();
   } catch (e) {
@@ -217,6 +221,8 @@ $('woProjectFilter').addEventListener('change', () => { try { localStorage.setIt
 function projLink(key) {
   const w = { project_key: key };
   if (!w.project_key) return;
+  detailSeq++;
+  pushPanel('');
   $('woDetailTitle').textContent = 'Folder VPS · ' + w.project_key;
   $('woDetailBody').innerHTML = '<div id="woDeploy"><div id="woDeployOut"></div></div>';
   $('woDetailModal').classList.add('open');
@@ -255,35 +261,87 @@ function kv(rows) {
   return '<dl class="wo-kv">' + rows.filter(r => r[1] !== null && r[1] !== undefined && r[1] !== '').map(r => `<dt>${escHtml(r[0])}</dt><dd>${r[2] ? r[1] : escHtml(r[1])}</dd>`).join('') + '</dl>';
 }
 
-function openDetail(id) {
-  const w = orders.find(x => x.id === id);
-  if (!w) return;
+// Daftar tidak membawa patch/log (ringan untuk polling), jadi detail diambil saat dibuka.
+let detailSeq = 0; // respons lama tidak boleh menimpa detail yang dibuka belakangan / sudah ditutup
+async function openDetail(id) {
+  const seq = ++detailSeq;
+  pushPanel(id);
+  $('woDetailTitle').textContent = id;
+  $('woDetailBody').innerHTML = '<div class="wo-load" role="status">Memuat detail…</div>';
+  $('woDetailBody').scrollTop = 0;
+  $('woDetailModal').classList.add('open');
+  try {
+    const { wo } = await api('GET', `/api/wo/${encodeURIComponent(id)}`);
+    if (seq === detailSeq) renderDetail(wo);
+  } catch (e) {
+    if (seq !== detailSeq) return;
+    $('woDetailBody').innerHTML = `<div class="wo-load">Gagal memuat: ${escHtml(e.message)} <button class="btn-sm" id="woRetry">Coba lagi</button></div>`;
+    $('woRetry').onclick = () => openDetail(id);
+  }
+}
+function hideDetail() {
+  detailSeq++;
+  ['woDetailModal', 'woImgModal'].forEach(i => $(i).classList.remove('open'));
+}
+function closeDetail() {
+  if (!$('woDetailModal').classList.contains('open')) return;
+  hideDetail();
+  if (history.state && history.state.panel) history.back(); // entri yang dibuat pushPanel
+  else history.replaceState(null, '', location.pathname);   // dibuka langsung dari link
+}
+// Panel punya satu entri riwayat: tombol Back menutup panel, dan URL /orders?wo=ID bisa dibagikan.
+const urlWo = () => new URLSearchParams(location.search).get('wo') || '';
+function pushPanel(id) {
+  const open = $('woDetailModal').classList.contains('open');
+  if (open && urlWo() === id) return;
+  const url = location.pathname + (id ? '?wo=' + encodeURIComponent(id) : '');
+  if (open || (id && urlWo() === id)) history.replaceState(history.state, '', url);
+  else history.pushState({ panel: true }, '', url);
+}
+function syncPanel() {
+  const id = urlWo();
+  if (id) openDetail(id); else hideDetail();
+}
+window.addEventListener('popstate', () => { closeApprove(); syncPanel(); });
+
+const imgBox = (u, cls, alt) => `<a href="${escHtml(u)}" class="zoom wo-img loading ${cls}"><img src="${escHtml(u)}" alt="${alt}"></a>`;
+// Status memuat/gagal per gambar; klik pada gambar yang gagal = coba lagi.
+function watchImgs(root) {
+  root.querySelectorAll('.wo-img img').forEach(im => {
+    const a = im.parentElement;
+    const done = () => { a.classList.remove('loading'); a.classList.toggle('err', !im.naturalWidth); };
+    im.addEventListener('load', done);
+    im.addEventListener('error', done);
+    if (im.complete) done();
+  });
+}
+
+// Urutan: ringkasan, permintaan, hasil (screenshot dulu), lalu data teknis yang dilipat. Tombol aksi menempel di bawah.
+function renderDetail(w) {
   const r = w.result || {};
   const t = r.tokens || {};
-  $('woDetailTitle').textContent = w.id;
   let h = kv([
     ['Status', `<span class="wo-st ${escHtml(w.status)}">${escHtml(w.status)}</span>`, true],
     ['Project', w.project_key],
-    ['Mode', w.mode === 'analyze' ? 'Analisa (tanpa perubahan kode)' : 'Build'],
-    ['Sumber DB', w.db_source || ''],
     ['Prioritas', QUEUED.includes(w.status)
       ? `<select id="woPrioEdit" class="input">${PRIORITIES.map(p => `<option value="${p}"${p === w.priority ? ' selected' : ''}>${p}</option>`).join('')}</select> <span id="woPrioErr" style="color:var(--bad)"></span>`
       : escHtml(w.priority), true],
-    ['Kompleksitas', r.complexity ? `${r.complexity}${r.complexity_reason ? ' — ' + r.complexity_reason : ''}` : ''],
     ['Dibuat', fmtTime(w.created_at) + (w.created_by ? ' · ' + w.created_by : '')],
     ['Selesai', w.completed_at ? fmtTime(w.completed_at) : ''],
-    ['Percobaan', w.attempts],
-    ['Model / batas', `${(w.limits || {}).model} · $${(w.limits || {}).max_budget_usd} · ${(w.limits || {}).timeout_sec}s`],
-    ['Branch', r.branch],
     ['Biaya', r.cost_usd != null ? fmtUsd(r.cost_usd) : ''],
-    ['Token', t.input != null ? `in ${t.input} · out ${t.output} · cache read ${t.cache_read} · cache write ${t.cache_creation}` : ''],
-    ['Turn', r.turns],
     ['Verifikasi', r.verify_passed === true ? 'lulus' : r.verify_passed === false ? 'gagal' : ''],
-    ['Commit', r.head_sha ? r.head_sha.slice(0, 10) : ''],
     [w.status === 'REJECTED' ? 'Ditolak oleh' : 'Disetujui oleh', w.approved_by ? `${w.approved_by} · ${fmtTime(w.approved_at)}` : ''],
-    ['Branch lokal', w.cleanup ? ({ PENDING: 'menunggu worker menghapus', RUNNING: 'sedang dihapus worker…', DONE: 'dihapus', SKIPPED: 'dilewati', FAILED: 'gagal dihapus' }[w.cleanup.state] || w.cleanup.state) + (w.cleanup.detail ? ' — ' + w.cleanup.detail : '') : ''],
     ['Merge', w.merge ? `${w.merge.status}${w.merge.target ? ' → ' + w.merge.target : ''}${w.merge.sha ? ' @ ' + w.merge.sha.slice(0, 10) : ''}` : ''],
   ]);
+  h += `<div class="wo-lbl">Context</div><div class="wo-pre">${escHtml(w.context)}</div>`;
+  if ((w.goals || []).length) h += `<div class="wo-lbl">Goals</div><div class="wo-pre">${escHtml(w.goals.map((g, i) => `${i + 1}. ${g}`).join('\n'))}</div>`;
+  if ((w.files_hint || []).length) h += `<div class="wo-lbl">File untuk dimulai</div><div class="wo-pre">${escHtml(w.files_hint.join('\n'))}</div>`;
+  if ((w.images || []).length) h += `<div class="wo-lbl">Lampiran</div><div class="chat-thumbs">${w.images.map(n => imgBox(`/api/wo/${encodeURIComponent(w.id)}/img/${encodeURIComponent(n)}`, 'thumb', 'lampiran')).join('')}</div>`;
+  if ((w.revisions || []).length) h += `<div class="wo-lbl">Riwayat revisi</div><div class="wo-pre">${escHtml(w.revisions.map((x, i) => `#${i + 1} · ${x.by || ''} · ${fmtTime(x.at)} (dari ${x.from_status})\n${x.note}`
+    + ((x.goals || []).length ? `\nGoals: ${x.goals.join('; ')}` : '') + ((x.files_hint || []).length ? `\nFile: ${x.files_hint.join(', ')}` : '')
+    + ((x.images || []).length ? `\n${x.images.length} gambar (lihat Lampiran)` : '')).join('\n\n'))}</div>`;
+  if (w.screenshot_url) h += `<div class="wo-lbl">Screenshot hasil</div>${imgBox(w.screenshot_url, 'wo-shot', 'screenshot hasil')}`;
+  if (r.analysis) h += `<div class="wo-lbl">Hasil analisa</div><div class="wo-pre">${escHtml(r.analysis)}</div>`;
   if (w.merge && w.merge.detail) h += `<div class="wo-pre">${escHtml(w.merge.detail)}</div>`;
   if (w.autopull) {
     const ap = w.autopull, res = ap.results || [];
@@ -292,31 +350,36 @@ function openDetail(id) {
       : res.length ? res.map(r => `${r.ok ? '✓' : '✕'} ${r.repo}: ${r.detail}`).join('\n\n') : 'Tidak ada folder yang cocok ter-link.')}</div>`;
   }
   if (w.status === 'MERGED') h += '<div class="wo-lbl">Deploy</div><div id="woDeploy"></div>';
-  h += `<div class="wo-lbl">Context</div><div class="wo-pre">${escHtml(w.context)}</div>`;
-  if ((w.goals || []).length) h += `<div class="wo-lbl">Goals</div><div class="wo-pre">${escHtml(w.goals.map((g, i) => `${i + 1}. ${g}`).join('\n'))}</div>`;
-  if ((w.files_hint || []).length) h += `<div class="wo-lbl">File untuk dimulai</div><div class="wo-pre">${escHtml(w.files_hint.join('\n'))}</div>`;
-  if ((w.images || []).length) h += `<div class="wo-lbl">Lampiran</div><div class="chat-thumbs">${w.images.map(n => { const u = `/api/wo/${encodeURIComponent(w.id)}/img/${encodeURIComponent(n)}`; return `<a href="${escHtml(u)}" class="thumb zoom"><img src="${escHtml(u)}" alt="lampiran"></a>`; }).join('')}</div>`;
-  if ((w.revisions || []).length) h += `<div class="wo-lbl">Riwayat revisi</div><div class="wo-pre">${escHtml(w.revisions.map((x, i) => `#${i + 1} · ${x.by || ''} · ${fmtTime(x.at)} (dari ${x.from_status})\n${x.note}`
-    + ((x.goals || []).length ? `\nGoals: ${x.goals.join('; ')}` : '') + ((x.files_hint || []).length ? `\nFile: ${x.files_hint.join(', ')}` : '')
-    + ((x.images || []).length ? `\n${x.images.length} gambar (lihat Lampiran)` : '')).join('\n\n'))}</div>`;
-  if (r.analysis) h += `<div class="wo-lbl">Hasil analisa</div><div class="wo-pre">${escHtml(r.analysis)}</div>`;
-  if (r.patch) h += `<div class="wo-lbl">Patch${r.patch_truncated ? ' (dipotong 200 KB)' : ''}</div><div class="wo-pre wo-patch">${renderPatch(r.patch)}</div>`;
-  if (r.diff_stat) h += `<div class="wo-lbl">Diff</div><div class="wo-pre">${escHtml(r.diff_stat)}</div>`;
-  if (r.logs) h += `<div class="wo-lbl">Log / jawaban agent</div><div class="wo-pre">${escHtml(r.logs)}</div>`;
-  if (w.screenshot_url) h += `<div class="wo-lbl">Screenshot</div><a href="${escHtml(w.screenshot_url)}" class="zoom"><img class="wo-shot" src="${escHtml(w.screenshot_url)}" alt="screenshot"></a>`;
+  const fold = (title, body, open) => `<details class="wo-fold"${open ? ' open' : ''}><summary>${title}</summary>${body}</details>`;
+  if (r.patch) h += fold(`Patch${r.patch_truncated ? ' (dipotong 200 KB)' : ''}`, `${r.diff_stat ? `<div class="wo-pre">${escHtml(r.diff_stat)}</div>` : ''}<div class="wo-pre wo-patch">${renderPatch(r.patch)}</div>`, REVIEWABLE.includes(w.status));
+  else if (r.diff_stat) h += fold('Diff', `<div class="wo-pre">${escHtml(r.diff_stat)}</div>`);
+  // Tanpa commit atau bermasalah: log adalah petunjuk utamanya, jadi langsung terbuka.
+  if (r.logs) h += fold('Log / jawaban agent', `<div class="wo-pre">${escHtml(r.logs)}</div>`, w.mode !== 'analyze' && (!r.head_sha || ['NEEDS_REVIEW', 'FAILED', 'OVER_BUDGET', 'MERGE_FAILED'].includes(w.status)));
+  h += fold('Detail teknis', kv([
+    ['Mode', w.mode === 'analyze' ? 'Analisa (tanpa perubahan kode)' : 'Build'],
+    ['Sumber DB', w.db_source || ''],
+    ['Kompleksitas', r.complexity ? `${r.complexity}${r.complexity_reason ? ' — ' + r.complexity_reason : ''}` : ''],
+    ['Percobaan', w.attempts],
+    ['Model / batas', `${(w.limits || {}).model} · $${(w.limits || {}).max_budget_usd} · ${(w.limits || {}).timeout_sec}s`],
+    ['Branch', r.branch],
+    ['Token', t.input != null ? `in ${t.input} · out ${t.output} · cache read ${t.cache_read} · cache write ${t.cache_creation}` : ''],
+    ['Turn', r.turns],
+    ['Commit', r.head_sha ? r.head_sha.slice(0, 10) : ''],
+    ['Branch lokal', w.cleanup ? ({ PENDING: 'menunggu worker menghapus', RUNNING: 'sedang dihapus worker…', DONE: 'dihapus', SKIPPED: 'dilewati', FAILED: 'gagal dihapus' }[w.cleanup.state] || w.cleanup.state) + (w.cleanup.detail ? ' — ' + w.cleanup.detail : '') : ''],
+  ]));
   if (w.mode === 'analyze' && w.status === 'COMPLETED') h += '<p style="color:var(--mut);font-size:12px">WO analisa: tidak ada yang di-merge. Untuk memperbaiki, buat WO baru mode Build.</p>';
   else if (REVIEWABLE.includes(w.status)) {
     h += r.head_sha
-      ? `<div class="wo-actions"><button class="btn-sm ok" id="woApprove">Approve</button>${canRevise(w) ? '<button class="btn-sm" id="woRevise">Revisi</button>' : ''}<button class="btn-sm danger" id="woReject">Reject</button><span id="woActErr"></span></div>
+      ? `<div class="wo-actions wo-bar"><button class="btn-sm ok" id="woApprove">Approve</button>${canRevise(w) ? '<button class="btn-sm" id="woRevise">Revisi</button>' : ''}<button class="btn-sm danger" id="woReject">Reject</button><span id="woActErr"></span></div>
          <p style="color:var(--mut);font-size:12px">Approve membuat worker di laptop me-merge <code>${escHtml(r.branch || '')}</code> ke branch target yang diatur di <code>projects.json</code> laptop, lalu push. Setelah MERGED, VPS otomatis <code>git pull</code> folder yang ter-link: pilih folder dev/produksi yang di-pull saat Approve. Folder dengan perubahan lokal dilewati. ${w.status === 'NEEDS_REVIEW' ? '<strong>Status NEEDS_REVIEW: ada masalah, baca log dulu.</strong>' : ''}</p>`
-      : `<div class="wo-actions">${canRevise(w) ? '<button class="btn-sm" id="woRevise">Revisi</button>' : ''}<button class="btn-sm danger" id="woReject">Reject</button><span id="woActErr"></span></div>
+      : `<div class="wo-actions wo-bar">${canRevise(w) ? '<button class="btn-sm" id="woRevise">Revisi</button>' : ''}<button class="btn-sm danger" id="woReject">Reject</button><span id="woActErr"></span></div>
          <p style="color:var(--mut);font-size:12px">Tidak ada commit untuk di-merge: agent tidak mengubah file (baca log di atas), atau WO lama. ${canRevise(w) ? 'Kirim <em>Revisi</em> dengan instruksi yang jelas, atau ' : 'Buat WO baru dengan instruksi yang jelas, atau '}<em>Reject</em>.</p>`;
   }
-  else if (canRevise(w)) h += `<div class="wo-actions"><button class="btn-sm" id="woRevise">Revisi</button><span id="woActErr"></span></div>
+  else if (canRevise(w)) h += `<div class="wo-actions wo-bar"><button class="btn-sm" id="woRevise">Revisi</button><span id="woActErr"></span></div>
     <p style="color:var(--mut);font-size:12px">Revisi mengirim WO kembali ke worker dengan catatanmu. Worker melanjutkan branch <code>${escHtml(r.branch || (w.revision || {}).branch || '')}</code> (commit baru di atasnya), lalu hasilnya direview ulang.</p>`;
   $('woDetailBody').innerHTML = h;
+  watchImgs($('woDetailBody'));
   if (w.status === 'MERGED') deployBox(w);
-  $('woDetailModal').classList.add('open');
   bindActions(w);
   const pe = $('woPrioEdit');
   if (pe) pe.addEventListener('change', async () => {
@@ -330,11 +393,21 @@ $('woDetailBody').addEventListener('click', e => {
   const a = e.target.closest('a.zoom');
   if (!a) return;
   e.preventDefault();
+  if (a.classList.contains('err')) { // coba lagi
+    a.classList.replace('err', 'loading');
+    a.querySelector('img').src = a.getAttribute('href');
+    return;
+  }
+  $('woImgBig').removeAttribute('src'); // jangan tampilkan gambar sebelumnya selagi memuat
   $('woImgBig').src = a.getAttribute('href');
   $('woImgModal').classList.add('open');
 });
 $('woImgModal').addEventListener('click', () => $('woImgModal').classList.remove('open'));
-$('woDetailClose').addEventListener('click', () => $('woDetailModal').classList.remove('open'));
+$('woDetailClose').addEventListener('click', closeDetail);
+// Tap area luar = tutup. Harus ditekan DAN dilepas di luar (seleksi teks patch bisa berakhir di luar); form folder tidak ikut tertutup.
+let downOutside = false;
+$('woDetailModal').addEventListener('pointerdown', e => { downOutside = e.target === $('woDetailModal'); });
+$('woDetailModal').addEventListener('click', e => { if (downOutside && e.target === $('woDetailModal') && !$('lkSave')) closeDetail(); });
 
 // ---- buat WO baru ----
 // ---- lampiran gambar (pola sama dengan chat.js) ----
@@ -453,7 +526,7 @@ function openRevise(w) {
   $('woPriority').value = w.priority || 'medium'; $('woModel').value = l.model || 'sonnet';
   $('woBudgetUsd').value = l.max_budget_usd || 0.5; $('woTimeout').value = l.timeout_sec || 600;
   pending = []; renderThumbs();
-  $('woDetailModal').classList.remove('open');
+  closeDetail();
   $('woNewModal').classList.add('open'); $('woContext').focus();
 }
 function closeNew() {
@@ -511,7 +584,7 @@ document.addEventListener('keydown', e => {
   if (e.key !== 'Escape') return;
   // Gambar terbuka: tutup gambarnya saja, modal detail tetap terbuka.
   if ($('woImgModal').classList.contains('open')) { $('woImgModal').classList.remove('open'); return; }
-  $('woDetailModal').classList.remove('open');
+  closeDetail();
   if ($('woNewModal').classList.contains('open')) closeNew();
 });
 
@@ -657,7 +730,7 @@ $('woDb').addEventListener('change', dbLast);
 // Deploy WO MERGED. Satu project bisa terhubung ke banyak folder VPS (satu repo GitHub di-clone ke banyak folder).
 // Folder yang di-pull dipilih manual tiap kali (default kosong): deploy ke produksi harus disengaja.
 // Link (folder + URL) per project disimpan di server lewat /api/wo/links.
-let gitList = [];
+let gitList = [], gitAt = 0;
 const remoteLabel = r => String(r || '(tanpa remote)').replace(/^([a-z][a-z0-9+.-]*:\/\/)[^@/\s]+@/i, '$1').replace(/^git@/, '').replace(/^https?:\/\//, '').replace(/\.git$/, '');
 const linkRepos = w => ((links[w.project_key] || {}).repos || []);
 

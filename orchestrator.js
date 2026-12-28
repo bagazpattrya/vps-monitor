@@ -39,6 +39,7 @@ const SHOT_RE = /^[a-f0-9]{32}\.png$/;
 const CREATE_LIMIT = 30 * 1024 * 1024; // 4 gambar x 5 MB dalam base64; hanya untuk POST /api/wo
 const IMG_RE = /^[a-f0-9]{16}\.(png|jpg|webp|gif)$/;
 const IMG_ROUTE = /^\/api\/wo\/([\w.-]+)\/img\/([^/]+)$/;
+const IMG_CACHE = 'private, max-age=604800, immutable'; // nama file acak dan isinya tidak pernah berubah
 const IMG_TYPES = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' };
 
 const str = (v, max) => typeof v === 'string' && v.length > 0 && v.length <= max;
@@ -95,6 +96,14 @@ function create(opts = {}) {
   // Tulis atomik. Node satu thread + tulis sinkron = tidak ada balapan antar request.
   const save = () => { const tmp = file + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(wos), { mode: 0o660 }); fs.renameSync(tmp, file); };
   const send = (ctx, code, obj) => ctx.send(ctx.res, code, JSON.stringify(obj));
+
+  // Untuk daftar (di-poll tiap 5 detik): tanpa patch/log/analisa dan output pull yang sukses. Isi lengkap lewat GET /api/wo/:id.
+  function listView(w) {
+    const v = view(w);
+    if (v.result) { const { patch: _p, logs: _l, analysis: _a, diff_stat: _d, ...rest } = v.result; v.result = rest; }
+    if (v.autopull && v.autopull.results) v.autopull = { ...v.autopull, results: v.autopull.results.map((r) => (r.ok ? { ...r, detail: undefined } : r)) };
+    return v;
+  }
 
   function view(w) {
     return {
@@ -210,7 +219,7 @@ function create(opts = {}) {
     if (!w || !IMG_RE.test(m[2]) || !(w.payload.images || []).includes(m[2])) return send(ctx, 404, { error: 'Not found' });
     try {
       ctx.res.setHeader('X-Content-Type-Options', 'nosniff');
-      ctx.send(ctx.res, 200, fs.readFileSync(path.join(imgDir, w.id, m[2])), IMG_TYPES[m[2].split('.')[1]]);
+      ctx.send(ctx.res, 200, fs.readFileSync(path.join(imgDir, w.id, m[2])), IMG_TYPES[m[2].split('.')[1]], IMG_CACHE);
     } catch { send(ctx, 404, { error: 'Not found' }); }
   }
 
@@ -366,7 +375,7 @@ function create(opts = {}) {
     }
     if (p === '/api/wo' && req.method === 'GET') {
       const limit = clamp(url.searchParams.get('limit'), 1, 200, 50);
-      return send(ctx, 200, { cost_today_usd: spentToday(), daily_budget_usd: dailyBudget, links, projects: registry.list, projects_updated_at: registry.updated_at ? new Date(registry.updated_at).toISOString() : null, work_orders: wos.slice(-limit).reverse().map(view) }), true;
+      return send(ctx, 200, { cost_today_usd: spentToday(), daily_budget_usd: dailyBudget, links, projects: registry.list, projects_updated_at: registry.updated_at ? new Date(registry.updated_at).toISOString() : null, work_orders: wos.slice(-limit).reverse().map(listView) }), true;
     }
     if (p === '/api/wo/projects' && req.method === 'GET') return send(ctx, 200, { projects: registry.list.map((x) => ({ key: x.key, db_sources: x.db_sources || [], db_default: x.db_default || null, repos: ((links[x.key] || {}).repos || []).map((r) => r.repo) })) }), true;
     if (p === '/api/wo/links' && req.method === 'GET') return send(ctx, 200, { links }), true;
@@ -408,7 +417,7 @@ function create(opts = {}) {
     const shot = /^\/api\/wo\/shot\/([^/]+)$/.exec(p);
     if (shot && req.method === 'GET') {
       if (!SHOT_RE.test(shot[1])) return send(ctx, 404, { error: 'Not found' }), true;
-      try { ctx.send(ctx.res, 200, fs.readFileSync(path.join(shotDir, shot[1])), 'image/png'); } catch { send(ctx, 404, { error: 'Not found' }); }
+      try { ctx.send(ctx.res, 200, fs.readFileSync(path.join(shotDir, shot[1])), 'image/png', IMG_CACHE); } catch { send(ctx, 404, { error: 'Not found' }); }
       return true;
     }
     const pr = /^\/api\/wo\/([\w.-]+)\/priority$/.exec(p);

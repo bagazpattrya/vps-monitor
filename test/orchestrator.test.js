@@ -16,7 +16,7 @@ function readBody(req, limit = 4096) {
     req.on('error', reject);
   });
 }
-const send = (res, code, body, type = 'application/json') => { res.writeHead(code, { 'Content-Type': type }); res.end(body); };
+const send = (res, code, body, type = 'application/json', cache = 'no-store') => { res.writeHead(code, { 'Content-Type': type, 'Cache-Control': cache }); res.end(body); };
 
 // Server mini yang meniru pemasangan di server.js: worker (Bearer) dulu, lalu session admin.
 async function boot(opts = {}) {
@@ -87,6 +87,7 @@ test('alur penuh: buat -> next -> heartbeat -> complete(png) -> detail, data sel
   assert.strictEqual(d.wo.cost_usd, 0.12);
   const shot = await t.call('GET', d.wo.screenshot_url);
   assert.strictEqual(shot.status, 200);
+  assert.match(shot.headers.get('cache-control'), /^private, .*immutable/);
   assert.strictEqual((await t.call('POST', `/api/wo/${wo.id}/complete`, 'wrk', { status: 'FAILED' })).status, 409); // sudah final
 
   const list = await (await t.call('GET', '/api/wo')).json();
@@ -271,6 +272,7 @@ test('lampiran gambar: simpan, unduh (admin & worker), tolak non-gambar, nama ja
   assert.strictEqual(a.status, 200);
   assert.strictEqual(a.headers.get('content-type'), 'image/png');
   assert.strictEqual(a.headers.get('x-content-type-options'), 'nosniff');
+  assert.match(a.headers.get('cache-control'), /^private, .*immutable/);
   assert.strictEqual((await t.call('GET', u, 'wrk')).status, 200);
   assert.strictEqual((await t.call('GET', u, 'salah')).status, 401);
   assert.strictEqual((await t.call('GET', `/api/wo/${wo.id}/img/0000000000000000.png`)).status, 404);
@@ -610,5 +612,18 @@ test('GET /api/wo/projects + repoDirs: daftar project untuk API eksternal dan fo
   assert.deepStrictEqual(r.projects.map((x) => [x.key, x.repos]), [['lapila', []], ['demo', ['demo-dev']]]);
   assert.deepStrictEqual(t.o.repoDirs('demo'), ['demo-dev']);
   assert.deepStrictEqual(t.o.repoDirs('nope'), []);
+  t.close();
+});
+
+test('GET /api/wo ringan (tanpa patch/log), GET /api/wo/:id lengkap', async () => {
+  const t = await boot();
+  const id = await finished(t, { branch: 'wo/x-0', head_sha: SHA, patch: '+a', logs: 'log', diff_stat: '1 file' });
+  const item = (await (await t.call('GET', '/api/wo')).json()).work_orders.find((w) => w.id === id);
+  assert.strictEqual(item.result.head_sha, SHA);
+  assert.strictEqual(item.result.branch, 'wo/x-0');
+  for (const k of ['patch', 'logs', 'diff_stat', 'analysis']) assert.ok(!(k in item.result), k);
+  const full = (await (await t.call('GET', '/api/wo/' + id)).json()).wo;
+  assert.strictEqual(full.result.patch, '+a');
+  assert.strictEqual(full.result.logs, 'log');
   t.close();
 });
