@@ -25,6 +25,17 @@
 
   if (brandBtn) brandBtn.title = 'Toggle Navigation Menu (double-tap Tab)';
 
+  // Nama halaman aktif untuk header HP (ditampilkan lewat CSS attr(data-page)).
+  const showPage = () => {
+    const link = sidebar.querySelector('.nav-link.active');
+    const text = link && [...link.childNodes].find((n) => n.nodeType === Node.TEXT_NODE && n.textContent.trim());
+    if (!brandBtn || !text) return;
+    brandBtn.dataset.page = text.textContent.trim();
+    brandBtn.setAttribute('aria-label', `Menu, halaman ${brandBtn.dataset.page}`);
+  };
+  showPage();
+  window.addEventListener('hashchange', showPage); // app.js terdaftar lebih dulu, jadi .active sudah pindah
+
   // Badge jumlah error log 24 jam (hanya kategori production) di menu Error Logs. Non-admin dapat 403 → badge tidak muncul.
   const errLink = document.getElementById('navLinkErrors');
   if (errLink) {
